@@ -1,0 +1,32 @@
+# Jober reverse proxy — automatic HTTPS via Let's Encrypt.
+# Set JOBER_DOMAIN / N8N_DOMAIN / BROWSER_DOMAIN in .env to your real hostnames.
+# Caddy fetches and renews certificates on its own; just point DNS at this VPS.
+
+{$JOBER_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy jober:3000 {
+		# Chat responses are SSE — do not buffer them.
+		flush_interval -1
+		transport http {
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+{$N8N_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy n8n:5678
+}
+
+# The live review desktop. Keep this on a VPN / allowlist if you can, and always
+# set VNC_PASSWORD — anyone with this URL can see the browser session.
+{$BROWSER_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy jober-browser:8080
+}

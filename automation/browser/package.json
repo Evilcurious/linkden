@@ -1,0 +1,16 @@
+{
+  "name": "jober-browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Jober remote browser: opens a real job application form, prefills it, and hands the candidate a live view to review and submit.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "playwright": "1.49.1",
+    "ws": "8.18.0"
+  }
+}

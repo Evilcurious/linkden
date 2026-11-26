@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Jober Autofill",
+  "version": "1.0.0",
+  "description": "Fill any job application form with the CV answers Jober prepared. You always press Submit yourself.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_title": "Jober Autofill",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

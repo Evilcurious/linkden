@@ -1,0 +1,46 @@
+{
+  "name": "jober",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jober \u2014 AI job-hunting automation: discover, match, tailor, prefill and track applications.",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "db:seed": "node scripts/seed.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "icons": "python3 scripts/make-icons.py",
+    "test:autofill": "node scripts/test-autofill.mjs",
+    "workflow:export": "node scripts/export-workflow.mjs",
+    "postinstall": "node scripts/build-extension.mjs"
+  },
+  "dependencies": {
+    "clsx": "2.1.1",
+    "date-fns": "4.1.0",
+    "imapflow": "1.0.171",
+    "lucide-react": "0.469.0",
+    "mailparser": "3.7.2",
+    "next": "^15.5.29",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "react-markdown": "9.0.3",
+    "remark-gfm": "4.0.0",
+    "zod": "3.24.1"
+  },
+  "devDependencies": {
+    "@types/mailparser": "3.4.5",
+    "@types/node": "22.10.7",
+    "@types/react": "19.0.7",
+    "@types/react-dom": "19.0.3",
+    "autoprefixer": "10.4.20",
+    "jsdom": "^25.0.1",
+    "postcss": "8.5.1",
+    "tailwindcss": "3.4.17",
+    "typescript": "5.7.3"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

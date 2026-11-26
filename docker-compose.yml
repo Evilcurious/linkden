@@ -1,0 +1,114 @@
+# Jober — full self-hosted stack for a VPS.
+#
+#   cp .env.example .env      # then edit the values
+#   docker compose up -d --build
+#
+# Services
+#   jober          the app (Next.js + built-in SQLite)      → :3000
+#   n8n            automation engine                       → :5678
+#   jober-browser  headed Chromium + noVNC live review     → :8080  (profile: browser)
+#   caddy          automatic HTTPS reverse proxy           → :80/:443 (profile: proxy)
+#
+# Optional services are behind profiles so a minimal install stays light:
+#   docker compose --profile browser --profile proxy up -d --build
+
+name: jober
+
+services:
+  jober:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: jober:latest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      JOBER_DATA_DIR: /data
+      JOBER_APP_SECRET: ${JOBER_APP_SECRET:?set JOBER_APP_SECRET in .env}
+      JOBER_ACCESS_TOKEN: ${JOBER_ACCESS_TOKEN:-}
+      JOBER_PUBLIC_URL: ${JOBER_PUBLIC_URL:-http://localhost:3000}
+      JOBER_BROWSER_URL: http://jober-browser:8080
+      JOBER_MAX_AGENT_STEPS: ${JOBER_MAX_AGENT_STEPS:-8}
+      JOBER_AI_TIMEOUT_MS: ${JOBER_AI_TIMEOUT_MS:-120000}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - jober-data:/data
+    ports:
+      - "${JOBER_PORT:-3000}:3000"
+    networks: [jober]
+
+  n8n:
+    image: n8nio/n8n:1.75.2
+    restart: unless-stopped
+    environment:
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-http://localhost:5678}
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_USER:-admin}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_PASSWORD:?set N8N_PASSWORD in .env}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_RUNNERS_ENABLED: "true"
+      GENERIC_TIMEZONE: ${TZ:-UTC}
+      TZ: ${TZ:-UTC}
+      # Lets workflow expressions read the Jober URL if you prefer env over hardcoding.
+      JOBER_INTERNAL_URL: http://jober:3000
+    volumes:
+      - n8n-data:/home/node/.n8n
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    networks: [jober]
+
+  jober-browser:
+    profiles: [browser]
+    build:
+      context: .
+      dockerfile: automation/browser/Dockerfile
+    image: jober-browser:latest
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      PUBLIC_BASE_URL: ${BROWSER_PUBLIC_URL:-http://localhost:8080}
+      JOBER_BROWSER_SECRET: ${JOBER_BROWSER_SECRET:-}
+      VNC_PASSWORD: ${VNC_PASSWORD:-}
+      SESSION_TTL_MINUTES: ${BROWSER_SESSION_TTL_MINUTES:-45}
+      MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-4}
+      SCREEN_GEOMETRY: 1440x900x24
+      TZ: ${TZ:-UTC}
+    volumes:
+      - browser-data:/data
+    ports:
+      - "${BROWSER_PORT:-8080}:8080"
+    shm_size: "1gb"
+    networks: [jober]
+
+  caddy:
+    profiles: [proxy]
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    environment:
+      JOBER_DOMAIN: ${JOBER_DOMAIN:-localhost}
+      N8N_DOMAIN: ${N8N_DOMAIN:-localhost}
+      BROWSER_DOMAIN: ${BROWSER_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [jober]
+
+volumes:
+  jober-data:
+  n8n-data:
+  browser-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  jober:
+    driver: bridge

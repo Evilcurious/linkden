@@ -1,0 +1,465 @@
+{
+  "name": "Jober — job search, prefill, Gmail & Notion bridge",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jober-search",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wh-search",
+      "name": "Jober: search jobs",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        0
+      ],
+      "webhookId": "jober-search"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($json.body.platform.config && $json.body.platform.config.searchUrl ? $json.body.platform.config.searchUrl : $json.body.platform.url).replace('{query}', encodeURIComponent($json.body.query.keywords)).replace('{keywords}', encodeURIComponent($json.body.query.keywords)).replace('{location}', encodeURIComponent($json.body.query.location || '')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; Jober/1.0)"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/html;q=0.9, */*;q=0.8"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 45000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "page"
+            }
+          }
+        }
+      },
+      "id": "http-search",
+      "name": "Fetch platform page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Jober job extractor. Handles JSON feeds, schema.org JobPosting and link mining.\nconst input = $input.first().json;\nconst req = $('Jober: search jobs').first().json.body;\nconst page = typeof input.page === 'string' ? input.page : JSON.stringify(input.page ?? input);\nconst origin = (() => { try { return new URL(req.platform.url).origin; } catch { return ''; } })();\nconst abs = (h) => { try { return new URL(h, origin).toString(); } catch { return h; } };\nconst strip = (h) => String(h || '').replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\\s{2,}/g,' ').trim();\nconst jobs = [];\n\n// 1) JSON feed\ntry {\n  const data = JSON.parse(page);\n  const findArr = (o, d = 0) => {\n    if (Array.isArray(o)) return o;\n    if (d > 3 || !o || typeof o !== 'object') return null;\n    for (const k of ['jobs','results','data','items','listings','positions','hits']) if (Array.isArray(o[k])) return o[k];\n    for (const v of Object.values(o)) { const f = findArr(v, d + 1); if (f && f.length) return f; }\n    return null;\n  };\n  const list = findArr(data) || [];\n  for (const j of list) {\n    const title = j.title || j.jobTitle || j.position || j.name || j.role;\n    const url = j.url || j.link || j.apply_url || j.applyUrl || j.absolute_url;\n    if (!title || !url) continue;\n    jobs.push({ title, url: abs(url), applyUrl: abs(j.apply_url || j.applyUrl || url),\n      company: j.company || j.company_name || j.companyName || j.organization || req.platform.name,\n      location: j.location || j.jobGeo || j.candidate_required_location || '',\n      remote: /remote/i.test(JSON.stringify(j).slice(0, 400)),\n      employmentType: j.job_type || j.employmentType || j.type || '',\n      salaryText: j.salary || j.salary_range || '',\n      description: strip(j.description || j.jobDescription || j.contents || j.excerpt || '').slice(0, 12000),\n      tags: Array.isArray(j.tags) ? j.tags : String(j.tags || '').split(',').map(s => s.trim()).filter(Boolean),\n      postedAt: j.publication_date || j.pubDate || j.created_at || j.datePosted || null,\n      externalId: String(j.id || j.slug || url) });\n  }\n} catch (e) { /* not JSON */ }\n\n// 2) schema.org JobPosting\nif (!jobs.length) {\n  const blocks = page.match(/<script[^>]*application\\/ld\\+json[^>]*>([\\s\\S]*?)<\\/script>/gi) || [];\n  const flat = (n) => Array.isArray(n) ? n.flatMap(flat) : (n && typeof n === 'object' ? [n, ...flat(n['@graph'] || []), ...flat(n.itemListElement || [])] : []);\n  for (const b of blocks) {\n    try {\n      const parsed = JSON.parse(b.replace(/^<script[^>]*>/i,'').replace(/<\\/script>$/i,''));\n      for (const n of flat(parsed)) {\n        if (!String(n['@type'] || '').toLowerCase().includes('jobposting')) continue;\n        const addr = (n.jobLocation && n.jobLocation.address) || {};\n        jobs.push({ title: n.title, company: (n.hiringOrganization && n.hiringOrganization.name) || req.platform.name,\n          url: abs(n.url || req.platform.url), applyUrl: abs(n.url || req.platform.url),\n          location: [addr.addressLocality, addr.addressRegion, addr.addressCountry].filter(Boolean).join(', '),\n          remote: /remote/i.test(String(n.jobLocationType || '') + String(n.title || '')),\n          employmentType: Array.isArray(n.employmentType) ? n.employmentType.join(', ') : (n.employmentType || ''),\n          description: strip(n.description).slice(0, 12000), tags: [n.industry].filter(Boolean),\n          postedAt: n.datePosted || null, externalId: String(n.identifier && n.identifier.value || n.url || n.title) });\n      }\n    } catch (e) {}\n  }\n}\n\n// 3) link mining\nif (!jobs.length) {\n  const seen = new Set();\n  const re = /<a\\s[^>]*href=[\"']([^\"'#]+)[\"'][^>]*>([\\s\\S]*?)<\\/a>/gi;\n  let m;\n  while ((m = re.exec(page))) {\n    const text = strip(m[2]);\n    if (text.length < 6 || text.length > 140) continue;\n    if (!/(job|career|position|vacanc|opening|role|apply)/i.test(m[1] + ' ' + text)) continue;\n    if (/^(mailto|tel|javascript):/i.test(m[1])) continue;\n    const url = abs(m[1]);\n    if (seen.has(url) || /\\.(pdf|png|jpe?g|svg|css|js)$/i.test(url)) continue;\n    seen.add(url);\n    jobs.push({ title: text, company: req.platform.name, url, applyUrl: url, location: req.query.location || '', tags: [], description: '' });\n  }\n}\n\nconst terms = String(req.query.keywords || '').toLowerCase().split(/[\\s,]+/).filter(t => t.length > 2);\nconst relevant = terms.length ? jobs.filter(j => {\n  const hay = (j.title + ' ' + (j.tags || []).join(' ') + ' ' + (j.description || '')).toLowerCase();\n  const title = (j.title + ' ' + (j.tags || []).join(' ')).toLowerCase();\n  return terms.some(t => title.includes(t)) || terms.filter(t => hay.includes(t)).length >= Math.min(2, terms.length);\n}) : jobs;\n\nreturn [{ json: { jobs: relevant.slice(0, req.query.limit || 25), platform: req.platform.name, scanned: jobs.length } }];"
+      },
+      "id": "code-extract",
+      "name": "Extract listings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "resp-search",
+      "name": "Return jobs to Jober",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        40,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jober-apply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wh-apply",
+      "name": "Jober: prefill application",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        260
+      ],
+      "webhookId": "jober-apply"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://jober-browser:8080/session",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n        applicationId: $json.body.applicationId,\n        applyUrl: $json.body.applyUrl,\n        payloadUrl: $json.body.payloadUrl,\n        callbackUrl: $json.body.callbackUrl,\n        secret: $json.body.callbackSecret,\n        autoSubmit: false\n      }) }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-browser",
+      "name": "Open + fill in remote browser",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -380,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Jober: prefill application').first().json.body;\nconst r = $input.first().json;\nconst ok = !r.error && (r.sessionId || r.filled !== undefined);\nreturn [{ json: {\n  secret: req.callbackSecret,\n  event: 'application.prefilled',\n  applicationId: req.applicationId,\n  status: ok ? 'prefilled' : 'ready',\n  sessionId: r.sessionId || null,\n  liveUrl: r.liveUrl || null,\n  screenshotUrl: r.screenshotUrl || null,\n  filledFields: r.filled || 0,\n  missed: r.missed || [],\n  message: ok\n    ? ('Remote browser prefilled ' + (r.filled || 0) + ' fields — open the live view to review and submit.')\n    : ('Prefill failed: ' + (r.error || 'browser service unreachable') + '. Use the bookmarklet instead.')\n} }];"
+      },
+      "id": "code-callback",
+      "name": "Build Jober callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -140,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://jober.example.com/api/n8n/callback",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-callback",
+      "name": "Report back to Jober",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        100,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, applicationId: $('Jober: prefill application').first().json.body.applicationId }) }}",
+        "options": {}
+      },
+      "id": "resp-apply",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        340,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "cron-gmail",
+      "name": "Every N minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -620,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://jober.example.com/api/gmail/sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Jober-Secret",
+              "value": "REPLACE_WITH_YOUR_JOBER_CALLBACK_SECRET"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ scheduled: true }) }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-gmail",
+      "name": "Sync Gmail into Jober",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -380,
+        520
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noop-gmail",
+      "name": "Gmail synced",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -140,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 60
+            }
+          ]
+        }
+      },
+      "id": "cron-notion",
+      "name": "Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -620,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://jober.example.com/api/notion/sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Jober-Secret",
+              "value": "REPLACE_WITH_YOUR_JOBER_CALLBACK_SECRET"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ direction: \"both\", limit: 100 }) }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-notion",
+      "name": "Mirror jobs to Notion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -380,
+        700
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noop-notion",
+      "name": "Notion mirrored",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -140,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Jober ↔ n8n bridge\n\nGenerated for **https://jober.example.com**.\n\n**1 · Search bridge** — Jober calls `/webhook/jober-search` for platforms whose adapter is `n8n` (LinkedIn, Indeed, anything without a public API). Swap the *Fetch platform page* node for a Browserless/Playwright call if the site needs JS.\n\n**2 · Prefill** — Jober calls `/webhook/jober-apply`; the browser service opens the real form, fills it, and returns a **live review URL**. Nobody clicks Submit except the candidate.\n\n**3 · Gmail watcher** — polls Jober so employer replies update the pipeline automatically.\n\n**4 · Notion mirror** — keeps the Notion job database in step.\n\nAll callbacks are authenticated with the shared secret already embedded below.",
+        "height": 300,
+        "width": 460,
+        "color": 5
+      },
+      "id": "sticky-doc",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1180,
+        -60
+      ]
+    }
+  ],
+  "connections": {
+    "Jober: search jobs": {
+      "main": [
+        [
+          {
+            "node": "Fetch platform page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch platform page": {
+      "main": [
+        [
+          {
+            "node": "Extract listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract listings": {
+      "main": [
+        [
+          {
+            "node": "Return jobs to Jober",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jober: prefill application": {
+      "main": [
+        [
+          {
+            "node": "Open + fill in remote browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open + fill in remote browser": {
+      "main": [
+        [
+          {
+            "node": "Build Jober callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Jober callback": {
+      "main": [
+        [
+          {
+            "node": "Report back to Jober",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report back to Jober": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every N minutes": {
+      "main": [
+        [
+          {
+            "node": "Sync Gmail into Jober",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync Gmail into Jober": {
+      "main": [
+        [
+          {
+            "node": "Gmail synced",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hourly": {
+      "main": [
+        [
+          {
+            "node": "Mirror jobs to Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mirror jobs to Notion": {
+      "main": [
+        [
+          {
+            "node": "Notion mirrored",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "tags": [
+    {
+      "name": "jober"
+    }
+  ],
+  "meta": {
+    "instanceId": "jober-generated"
+  }
+}
