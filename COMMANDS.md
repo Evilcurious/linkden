@@ -206,7 +206,7 @@ Check the AI provider catalog, the Curiosity LLM Router, Azure OpenAI and the lo
 against mock backends (needs Jober serving on :3000):
 
 ```bash
-npm run test:catalog            # 71 assertions
+npm run test:catalog            # 73 assertions
 npm run test:providers          # 24 assertions — diagnostics for dead/slow endpoints
 ```
 

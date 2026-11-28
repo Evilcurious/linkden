@@ -87,7 +87,7 @@ For production, see [Deploying to a VPS](#deploying-to-a-vps).
 1. **Settings → Profile.** Fill identity, summary, skills, work experience (with numbers in your
    bullets), education, target roles and the standard eligibility answers. Save several presets if
    you're targeting different role types. Completeness is shown as a percentage.
-2. **Settings → AI providers.** Pick from 27 presets — OpenAI, Claude, Gemini, Groq, OpenRouter,
+2. **Settings → AI providers.** Pick from 28 presets — OpenAI, Claude, Gemini, Groq, OpenRouter,
    DeepSeek, xAI, Cerebras, Fireworks, DeepInfra, Qwen, Curiosity Studio, Azure, a local Ollama /
    LM Studio / vLLM server, or any OpenAI-compatible endpoint. Click **Fetch models**, then **Test
    connection**.
@@ -454,7 +454,7 @@ npm run build && npm start # production
 npm run test:autofill      # 24-assertion fill-engine test (jsdom)
 npm run test:automations   # 66-assertion n8n workflow/API test
 npm run test:providers     # 24-assertion provider diagnostics test
-npm run test:catalog       # 71-assertion catalog / Curiosity / Azure / local-server test
+npm run test:catalog       # 73-assertion catalog / Curiosity / Azure / local-server test
 npm run build:extension    # regenerate extension/filler.js from the TS source
 npm run icons              # re-render extension PNG icons (pure Python, no deps)
 npm run workflow:export    # write the placeholder n8n template

@@ -8,7 +8,7 @@ checks whether your model is actually offered, then runs a real completion — s
 
 ## The catalog
 
-27 presets, grouped in **Settings → AI providers**. Every preset is just a base URL, a protocol
+28 presets, grouped in **Settings → AI providers**. Every preset is just a base URL, a protocol
 family and a key hint — so anything OpenAI-, Anthropic- or Gemini-compatible works, including
 endpoints not listed here (use **Custom**).
 
@@ -288,5 +288,5 @@ Regression suite:
 
 ```bash
 npm run test:providers     # 24 assertions covering both failures and 8 other shapes
-npm run test:catalog       # 71 assertions: catalog integrity, Curiosity router, Azure, local servers
+npm run test:catalog       # 73 assertions: catalog integrity, Curiosity router, Azure, local servers
 ```

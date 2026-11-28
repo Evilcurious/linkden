@@ -130,6 +130,13 @@ console.log('— 1. Catalog integrity —');
     declared.length === kinds.length && kinds.every((k) => declared.includes(k)),
     `union=${declared.length} catalog=${kinds.length}`);
 
+  // Docs quote the catalog size — catch drift when a provider is added.
+  for (const doc of ['README.md', 'PROVIDERS.md']) {
+    const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
+    const stated = [...text.matchAll(/(\d+) presets/g)].map((m) => Number(m[1]));
+    ok(`${doc} states the real provider count`, stated.length > 0 && stated.every((n) => n === cat.length), `${doc}: ${stated.join(',')} vs ${cat.length}`);
+  }
+
   const cur = cat.find((c) => c.kind === 'curiosity');
   ok('Curiosity preset needs a user-supplied URL', cur.baseUrl === '' && cur.needsKey === true);
   ok('Curiosity preset explains provider UIDs', /UID/i.test(cur.note), cur.note);
