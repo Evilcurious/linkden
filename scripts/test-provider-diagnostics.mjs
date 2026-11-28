@@ -28,6 +28,7 @@ const ok = (name, cond, extra = '') => {
 
 let mode = 'reasoning-null-content';
 let lastBody = null;
+let lastAuth = null;
 
 const server = http.createServer((req, res) => {
   let raw = '';
@@ -42,6 +43,12 @@ const server = http.createServer((req, res) => {
     }
     if (req.url.endsWith('/chat/completions')) {
       try { lastBody = JSON.parse(raw); } catch { lastBody = null; }
+      lastAuth = req.headers.authorization ?? null;
+      if (mode === 'missing-header') {
+        // Verbatim OpenRouter reply when no Authorization header arrives.
+        if (!req.headers.authorization) return send(401, { error: { message: 'Missing Authentication header', code: 401 } });
+        return send(200, { model: 'x', choices: [{ message: { role: 'assistant', content: 'JOBER OK' }, finish_reason: 'stop' }] });
+      }
       if (mode === 'no-auth') return send(401, { error: { message: 'Incorrect API key provided' } });
       if (mode === 'reasoning-null-content') {
         // Exactly what a reasoning proxy returns when the token budget is tiny.
@@ -204,6 +211,112 @@ console.log('\n— 10. Model list probe helps separate URL vs model problems —
   }
   await del(id);
 }
+
+
+console.log('\n— 11. OpenRouter with no stored key: never send an unauthenticated request —');
+{
+  mode = 'missing-header';
+  lastAuth = 'untouched';
+  const id = await mkProvider('openrouter', BASE, 'openai/gpt-4o-mini', '');
+  const t = await test(id);
+  console.log(`   note: ${t.note}`);
+  console.log(`   hint: ${t.hint}`);
+  ok('fails', t.ok === false);
+  ok('no request left the machine', lastAuth === 'untouched', String(lastAuth));
+  ok('says no key is stored', /no API key is stored/i.test(t.note), t.note);
+  ok('mentions the missing Authorization header', /Authorization header/i.test(`${t.note} ${t.hint ?? ''}`), t.hint);
+  ok('does not blame credit or an expired key', !/credit|unexpired/i.test(`${t.note} ${t.hint ?? ''}`), t.hint);
+  ok('tells the user where to paste it', /Settings.*AI providers|Edit/i.test(t.hint ?? ''), t.hint);
+  await del(id);
+}
+
+console.log('\n— 11b. Keyless endpoints are NOT blocked by the preflight —');
+{
+  mode = 'healthy';
+  // custom / ollama / vllm / lmstudio legitimately need no key.
+  for (const kind of ['custom', 'ollama', 'vllm', 'lmstudio']) {
+    const id = await mkProvider(kind, BASE, 'x', '');
+    const t = await test(id);
+    ok(`${kind} works without a key`, t.ok === true, t.note);
+    await del(id);
+  }
+}
+
+console.log('\n— 12. The verbatim OpenRouter 401 is decoded as a missing header —');
+{
+  mode = 'missing-header';
+  // ollama needs no key, so the preflight lets the request through and the mock
+  // answers exactly as OpenRouter does when the header is absent.
+  const id = await mkProvider('ollama', BASE, 'x', '');
+  const t = await test(id);
+  console.log(`   note: ${t.note}`);
+  ok('fails', t.ok === false);
+  ok('quotes the provider body', /Missing Authentication header/i.test(t.note), t.note);
+  ok('explains no key was sent, not a bad key', /no API key|without an Authorization header/i.test(`${t.note} ${t.hint ?? ''}`), t.hint);
+  ok('names both causes (unset / undecryptable)', /decrypt/i.test(t.hint ?? ''), t.hint);
+  ok('does not blame credit', !/credit/i.test(t.hint ?? ''), t.hint);
+  await del(id);
+}
+
+console.log('\n— 13. Pasted keys are trimmed before use —');
+{
+  mode = 'missing-header';
+  const id = await mkProvider('openrouter', BASE, 'x', '  sk-or-v1-test-key\n');
+  const t = await test(id);
+  ok('trimmed key authenticates', t.ok === true, t.note);
+  ok('header carries the trimmed key', lastAuth === 'Bearer sk-or-v1-test-key', String(lastAuth));
+  await del(id);
+}
+
+console.log('\n— 14. A key that cannot be decrypted is reported as such —');
+{
+  mode = 'missing-header';
+  const id = await mkProvider('openrouter', BASE, 'x', 'sk-or-v1-real-key');
+  // Simulate a rotated app secret: the stored blob no longer opens.
+  let corrupted = false;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbPath = process.env.JOBER_DB_PATH || 'data/jober.db';
+    const db = new DatabaseSync(dbPath);
+    const row = db.prepare('SELECT api_key_enc FROM providers WHERE id = ?').get(id);
+    const parts = String(row.api_key_enc).split('.');
+    parts[3] = Buffer.from('broken-auth-tag-xx').toString('base64url');
+    db.prepare('UPDATE providers SET api_key_enc = ? WHERE id = ?').run(parts.join('.'), id);
+    db.close();
+    corrupted = true;
+  } catch (e) {
+    console.log(`   (skipped — no local database: ${e.message})`);
+  }
+  if (corrupted) {
+    const listed = (await api('/api/providers')).data.providers.find((p) => p.id === id);
+    ok('UI is told the key is undecryptable', listed.apiKeyStatus === 'undecryptable', JSON.stringify(listed.apiKeyStatus));
+    ok('UI does not claim a key is set', listed.apiKeySet === false);
+    ok('mask explains why', /cannot decrypt/i.test(listed.apiKeyMasked ?? ''), listed.apiKeyMasked);
+    const t = await test(id);
+    console.log(`   note: ${t.note}`);
+    ok('test fails', t.ok === false);
+    ok('says the key cannot be decrypted', /cannot decrypt/i.test(t.note), t.note);
+    ok('names the encryption secret', /app-secret|JOBER_APP_SECRET/i.test(t.hint ?? ''), t.hint);
+    ok('says to back up db and secret together', /together/i.test(t.hint ?? ''), t.hint);
+    // With no usable key the app must fall back to its deterministic engine
+    // rather than throwing on every scoring / CV / triage call.
+    const boot = (await api('/api/bootstrap')).data;
+    const others = (boot.providers ?? []).filter((x) => x.id !== id && x.enabled);
+    if (!others.length) {
+      ok('aiReady is false when the only key is unreadable', boot.aiReady === false, String(boot.aiReady));
+    }
+    const d = (await api(`/api/providers/${id}/diagnose`, { method: 'POST' })).data;
+    ok('diagnose reports keyStatus', d.keyStatus === 'undecryptable', String(d.keyStatus));
+    const keyCheck = (d.checks ?? []).find((c) => c.label === 'API key');
+    ok('diagnose has a failing API key check', keyCheck && keyCheck.ok === false, JSON.stringify(keyCheck));
+  }
+  await del(id);
+}
+
+/* --------------------------------- cleanup --------------------------------- */
+// Earlier runs could leak a provider if an assertion threw mid-group.
+const leftover = (await api('/api/providers')).data.providers ?? [];
+for (const p of leftover) if (p.label.startsWith('diag-')) await del(p.id);
 
 server.close();
 console.log(`\n${fail === 0 ? '✅' : '❌'}  ${pass} passed, ${fail} failed`);

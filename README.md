@@ -181,8 +181,13 @@ OpenAI-compatible endpoints, and a uniform fallback for Anthropic/Gemini.
 
 **Connection problems?** Every provider card has **Diagnose** — it probes `/models`, checks your model
 is actually offered, then runs a real completion, and explains the failure in plain language.
+A 401 saying **"Missing Authentication header"** means no key was sent at all — either none is
+stored, or one is stored but cannot be decrypted because `data/.app-secret` / `JOBER_APP_SECRET`
+changed. The provider card and **Diagnose** now distinguish those two cases, and Jober refuses to
+send an unauthenticated request in the first place.
+
 See **[PROVIDERS.md](PROVIDERS.md)** for the full catalog, the Curiosity router and Azure setup,
-the Ollama loopback trap and reasoning-model token budgets.
+the Ollama loopback trap, missing/undecryptable keys and reasoning-model token budgets.
 
 **No key?** Jober still works: a deterministic intent router runs the same tools, matching uses a
 transparent heuristic, CVs render from your profile, and reviews use a rule-based ATS audit. The UI
@@ -453,7 +458,7 @@ npm run typecheck          # tsc --noEmit
 npm run build && npm start # production
 npm run test:autofill      # 24-assertion fill-engine test (jsdom)
 npm run test:automations   # 66-assertion n8n workflow/API test
-npm run test:providers     # 24-assertion provider diagnostics test
+npm run test:providers     # 51-assertion provider diagnostics test
 npm run test:catalog       # 73-assertion catalog / Curiosity / Azure / local-server test
 npm run build:extension    # regenerate extension/filler.js from the TS source
 npm run icons              # re-render extension PNG icons (pure Python, no deps)

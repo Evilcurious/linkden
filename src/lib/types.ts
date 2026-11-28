@@ -176,6 +176,8 @@ export type Provider = {
   isDefault: boolean;
   temperature: number;
   apiKeySet?: boolean;
+  /** unset = never saved; undecryptable = stored but this app secret cannot open it. */
+  apiKeyStatus?: 'unset' | 'ok' | 'undecryptable';
   apiKeyMasked?: string;
   lastTestAt?: string | null;
   lastTestOk?: boolean | null;
@@ -342,6 +344,8 @@ export type Platform = {
   adapter: string;
   enabled: boolean;
   apiKeySet?: boolean;
+  /** unset = never saved; undecryptable = stored but this app secret cannot open it. */
+  apiKeyStatus?: 'unset' | 'ok' | 'undecryptable';
   apiKeyMasked?: string;
   config: Record<string, unknown>;
   notes: string | null;

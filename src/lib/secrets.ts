@@ -50,6 +50,20 @@ export function decrypt(payload: string | null | undefined): string {
   }
 }
 
+/**
+ * Why is there no usable key? "unset" means none was ever saved; "undecryptable"
+ * means a key IS stored but this app secret cannot open it — which happens when
+ * data/.app-secret or JOBER_APP_SECRET changed (e.g. the database was copied to a
+ * new install without its secret). Both send no Authorization header, so the
+ * provider replies "Missing Authentication header" — but the fixes are different.
+ */
+export type KeyStatus = 'unset' | 'ok' | 'undecryptable';
+
+export function keyStatus(payload: string | null | undefined): KeyStatus {
+  if (!payload || !payload.trim()) return 'unset';
+  return decrypt(payload) ? 'ok' : 'undecryptable';
+}
+
 export function mask(value: string): string {
   if (!value) return '';
   if (value.length <= 8) return '•'.repeat(value.length);

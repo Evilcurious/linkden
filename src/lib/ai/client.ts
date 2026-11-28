@@ -1,5 +1,5 @@
 import { metaFor } from './catalog';
-import { getProviderRow, providerKey } from '../store';
+import { getProviderRow, providerKey, providerKeyStatus } from '../store';
 import type { ChatMessage, ProviderKind, ToolCall, ToolSpec } from '../types';
 
 export type CompleteOptions = {
@@ -72,7 +72,11 @@ export function resolveProvider(providerId?: string): Resolved {
 
 export function hasProvider(): boolean {
   try {
-    resolveProvider();
+    const p = resolveProvider();
+    // A provider whose key is missing or undecryptable cannot answer, so report
+    // "no AI" and let the deterministic engine take over instead of throwing on
+    // every scoring, CV and triage call.
+    assertKeyUsable(p);
     return true;
   } catch {
     return false;
@@ -172,6 +176,28 @@ export function chatUrlFor(p: { kind: string; baseUrl: string }): string {
   const params = new URLSearchParams(query);
   if (!params.has('api-version')) params.set('api-version', AZURE_API_VERSION);
   return `${full}?${params.toString()}`;
+}
+
+/**
+ * A provider that needs a key must never be called without one: the request goes
+ * out with no Authorization header and the gateway answers "Missing Authentication
+ * header" (OpenRouter) or similar, which reads like a bad key rather than a missing
+ * one. Fail before the network call and say which of the two cases this is.
+ */
+export function assertKeyUsable(p: Resolved): void {
+  const meta = metaFor(p.kind);
+  if (!meta.needsKey || p.key) return;
+  const status = providerKeyStatus(p.id);
+  if (status === 'undecryptable') {
+    throw new ProviderError(
+      `${p.kind}: a key is stored for this provider but Jober cannot decrypt it, so the request would be sent without an Authorization header.`,
+      'The encryption secret changed. Jober encrypts keys with JOBER_APP_SECRET, or with data/.app-secret when that is unset. If you moved or restored data/jober.db without its matching .app-secret (or changed JOBER_APP_SECRET), every stored key becomes unreadable. Restore the original secret, or open this provider and paste the API key again. Back up data/jober.db and data/.app-secret together.',
+    );
+  }
+  throw new ProviderError(
+    `${p.kind}: no API key is stored for this provider, so the request would be sent without an Authorization header.`,
+    `Open Settings → AI providers → Edit this provider and paste your ${meta.label} key${meta.keyUrl ? ` from ${meta.keyUrl}` : ''}, then Test connection. The key field is blank when editing on purpose — leaving it blank keeps the stored key, it does not re-save it.`,
+  );
 }
 
 function openAiHeaders(p: Resolved): Record<string, string> {
@@ -299,6 +325,7 @@ function safeParse(s: string): Record<string, unknown> {
 
 export async function complete(o: CompleteOptions): Promise<CompleteResult> {
   const p = resolveProvider(o.providerId);
+  assertKeyUsable(p);
 
   if (p.family === 'openai') {
     const res = await fetchWithTimeout(chatUrlFor(p), {
@@ -382,6 +409,7 @@ export type StreamEvent =
  */
 export async function* streamComplete(o: CompleteOptions): AsyncGenerator<StreamEvent> {
   const p = resolveProvider(o.providerId);
+  assertKeyUsable(p);
 
   if (p.family !== 'openai') {
     const r = await complete(o);

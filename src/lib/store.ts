@@ -1,5 +1,5 @@
 import { all, get, run, id as newId, now } from './db';
-import { decrypt, encrypt, mask } from './secrets';
+import { decrypt, encrypt, mask, keyStatus, type KeyStatus } from './secrets';
 import type { Application, ApplicationEvent, Cv, Job, Platform, Profile, Provider } from './types';
 import { EMPTY_PROFILE } from './types';
 
@@ -18,6 +18,7 @@ const J = <T>(value: unknown, fallback: T): T => {
 
 export function rowToProvider(r: Record<string, unknown>): Provider {
   const key = decrypt(r.api_key_enc as string);
+  const status = keyStatus(r.api_key_enc as string);
   return {
     id: r.id as string,
     label: r.label as string,
@@ -28,7 +29,8 @@ export function rowToProvider(r: Record<string, unknown>): Provider {
     isDefault: Boolean(r.is_default),
     temperature: Number(r.temperature ?? 0.4),
     apiKeySet: Boolean(key),
-    apiKeyMasked: mask(key),
+    apiKeyStatus: status,
+    apiKeyMasked: status === 'undecryptable' ? 'stored, cannot decrypt' : mask(key),
     lastTestAt: (r.last_test_at as string) ?? null,
     lastTestOk: r.last_test_ok === null || r.last_test_ok === undefined ? null : Boolean(r.last_test_ok),
     lastTestNote: (r.last_test_note as string) ?? null,
@@ -53,14 +55,20 @@ export function providerKey(pid: string): string {
   return decrypt(row?.api_key_enc);
 }
 
+export function providerKeyStatus(pid: string): KeyStatus {
+  const row = get<{ api_key_enc: string }>('SELECT api_key_enc FROM providers WHERE id = ?', pid);
+  return keyStatus(row?.api_key_enc);
+}
+
 export function saveProvider(input: Partial<Provider> & { apiKey?: string }): Provider {
   const pid = input.id || newId('prov');
   const existing = get('SELECT * FROM providers WHERE id = ?', pid);
   if (input.isDefault) run('UPDATE providers SET is_default = 0');
-  const keyEnc =
-    input.apiKey !== undefined && input.apiKey !== ''
-      ? encrypt(input.apiKey)
-      : ((existing?.api_key_enc as string) ?? '');
+  // Pasted keys often carry a trailing newline or spaces — strip them once, here.
+  const suppliedKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+  const keyEnc = suppliedKey
+    ? encrypt(suppliedKey)
+    : ((existing?.api_key_enc as string) ?? '');
   if (existing) {
     run(
       `UPDATE providers SET label=?, kind=?, base_url=?, model=?, enabled=?, is_default=?, temperature=?, api_key_enc=? WHERE id=?`,
@@ -161,6 +169,7 @@ export function deleteProfile(pid: string) {
 
 export function rowToPlatform(r: Record<string, unknown>): Platform {
   const key = decrypt(r.api_key_enc as string);
+  const status = keyStatus(r.api_key_enc as string);
   return {
     id: r.id as string,
     name: r.name as string,
@@ -168,7 +177,8 @@ export function rowToPlatform(r: Record<string, unknown>): Platform {
     adapter: r.adapter as string,
     enabled: Boolean(r.enabled),
     apiKeySet: Boolean(key),
-    apiKeyMasked: mask(key),
+    apiKeyStatus: status,
+    apiKeyMasked: status === 'undecryptable' ? 'stored, cannot decrypt' : mask(key),
     config: J<Record<string, unknown>>(r.config, {}),
     notes: (r.notes as string) ?? null,
     lastRunAt: (r.last_run_at as string) ?? null,

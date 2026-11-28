@@ -169,7 +169,9 @@ export function ProvidersTab() {
                 <p className="mt-0.5 truncate font-mono text-[11.5px] text-ink-500">{p.model}</p>
                 <p className="mt-0.5 truncate text-[11px] text-ink-400">{p.baseUrl || 'default endpoint'}</p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px]">
-                  <span className="inline-flex items-center gap-1 text-ink-500"><KeyRound className="h-3 w-3" />{p.apiKeySet ? p.apiKeyMasked : 'no key'}</span>
+                  <span className={`inline-flex items-center gap-1 ${p.apiKeyStatus === 'undecryptable' ? 'font-medium text-red-600' : 'text-ink-500'}`}>
+                    <KeyRound className="h-3 w-3" />{p.apiKeySet ? p.apiKeyMasked : p.apiKeyStatus === 'undecryptable' ? 'stored, cannot decrypt' : 'no key'}
+                  </span>
                   {p.lastTestAt && (
                     <span className="inline-flex items-center gap-1 text-ink-500"><Dot ok={p.lastTestOk} />{p.lastTestOk ? 'tested ok' : 'test failed'} · {timeAgo(p.lastTestAt)}</span>
                   )}
@@ -184,6 +186,14 @@ export function ProvidersTab() {
                 )}
               </div>
             </div>
+            {p.apiKeyStatus === 'undecryptable' && (
+              <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5">
+                <p className="text-[11px] font-semibold text-red-700">Stored key cannot be decrypted</p>
+                <p className="mt-0.5 text-[11px] leading-snug text-red-600/90">
+                  The encryption secret changed, so requests go out with no API key and the provider answers “Missing Authentication header”. Restore the original <code>data/.app-secret</code> / <code>JOBER_APP_SECRET</code>, or click Edit and paste the key again.
+                </p>
+              </div>
+            )}
             <div className="mt-3 flex flex-wrap gap-1.5">
               <Button size="sm" variant="quiet" loading={testing === p.id} onClick={() => void test(p)}>Test connection</Button>
               <Button size="sm" variant="ghost" loading={diagBusy === p.id} icon={<Stethoscope className="h-3.5 w-3.5" />} onClick={() => void diagnose(p)}>Diagnose</Button>
@@ -348,7 +358,11 @@ export function ProvidersTab() {
 
             <div className="rounded-xl border border-ink-200 bg-ink-50/60 p-3 text-[11.5px] text-ink-600">
               <p><span className="font-medium text-ink-700">Endpoint:</span> <code className="break-all">{diag.baseUrl}</code></p>
-              <p className="mt-1"><span className="font-medium text-ink-700">Family:</span> {diag.family} · <span className="font-medium text-ink-700">key:</span> {diag.keySet ? 'set' : 'none'}{diag.needsKey === false ? ' (not required)' : ''}</p>
+              <p className="mt-1">
+                <span className="font-medium text-ink-700">Family:</span> {diag.family} · <span className="font-medium text-ink-700">key:</span>{' '}
+                {diag.keyStatus === 'ok' ? 'stored and readable' : diag.keyStatus === 'undecryptable' ? 'stored but cannot be decrypted' : 'none'}
+                {diag.needsKey === false ? ' (not required)' : ''}
+              </p>
               {diag.chat?.latencyMs != null && <p className="mt-1"><span className="font-medium text-ink-700">Completion latency:</span> {diag.chat.latencyMs}ms</p>}
               {diag.inContainer && diag.loopback && (
                 <p className="mt-1 font-medium text-amber-700">Jober is in a container and the endpoint is loopback — that points at the container, not your host.</p>

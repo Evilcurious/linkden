@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { resolveProvider, testProvider } from '@/lib/ai/client';
+import { providerKeyStatus } from '@/lib/store';
 import { probeModels, runningInContainer, hostOf } from '@/lib/ai/diagnostics';
 import { metaFor } from '@/lib/ai/catalog';
 
@@ -22,6 +23,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   }
 
   const meta = metaFor(p.kind);
+  const keyStatus = providerKeyStatus(id);
   const probe = await probeModels({ baseUrl: p.baseUrl, key: p.key, model: p.model, kind: p.kind });
   const chat = await testProvider(id);
 
@@ -34,8 +36,18 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
     ? `Jober is running in a container, so "${host}" refers to the container itself. If the model server runs on your host or another machine, use http://host.docker.internal:${port}/v1 or its LAN IP.`
     : null;
 
+  const keyDetail = keyStatus === 'ok'
+    ? 'Stored and decrypted successfully'
+    : keyStatus === 'undecryptable'
+      ? 'A key is stored but cannot be decrypted with the current app secret'
+      : meta.needsKey
+        ? 'No key stored — requests would carry no Authorization header'
+        : 'No key needed for this provider';
+  const keyCheckOk = keyStatus === 'ok' || !meta.needsKey;
+
   const checks = [
     { label: 'Base URL', ok: Boolean(p.baseUrl), detail: p.baseUrl || '(empty)' },
+    { label: 'API key', ok: keyCheckOk, detail: keyDetail },
     { label: 'Host reachable', ok: probe.reachable, detail: probe.note },
     {
       label: 'Model available',
@@ -51,7 +63,10 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   ];
 
   // probe and chat often produce the same advice for a dead host — show it once.
-  const hints = [...new Set([containerWarning, probe.hint, chat.hint].filter(Boolean) as string[])];
+  const keyHint = keyStatus === 'undecryptable'
+    ? 'Restore the original data/.app-secret (or JOBER_APP_SECRET) that this database was encrypted with, or paste the API key again. Back up data/jober.db and data/.app-secret together — one without the other cannot restore your keys.'
+    : null;
+  const hints = [...new Set([keyHint, containerWarning, probe.hint, chat.hint].filter(Boolean) as string[])];
 
   return Response.json({
     providerId: id,
@@ -61,6 +76,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
     model: p.model,
     needsKey: meta.needsKey,
     keySet: Boolean(p.key),
+    keyStatus,
     reachable: probe.reachable,
     httpStatus: probe.status ?? null,
     models: probe.models,

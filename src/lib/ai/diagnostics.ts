@@ -244,6 +244,14 @@ function authHint(kind: string | undefined, baseUrl: string): string {
 export function explainHttpStatus(status: number, body: string, ctx: { kind?: string; baseUrl: string }): Diagnosis {
   const base = `${status}: ${body.slice(0, 240)}`;
   if (status === 401 || status === 403) {
+    // "Missing Authentication header" is not a rejected key — no header was sent
+    // at all, which means Jober had no usable key for this provider.
+    if (/missing authentication header|missing authorization|no auth credentials|missing api key|api key not found|unauthorized.*no key/i.test(body)) {
+      return {
+        note: `The provider received no API key (${status}). ${body.slice(0, 160)}`,
+        hint: 'This request went out without an Authorization header, so it is not a wrong or expired key — Jober had no usable key to send. Either none is saved for this provider, or one is saved but cannot be decrypted because the encryption secret changed (data/.app-secret or JOBER_APP_SECRET). Open the provider and paste the key again; the card shows "stored, cannot decrypt" in the second case.',
+      };
+    }
     return {
       note: `Authentication rejected (${status}). ${body.slice(0, 160)}`,
       hint: authHint(ctx.kind, ctx.baseUrl),

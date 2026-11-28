@@ -207,7 +207,7 @@ against mock backends (needs Jober serving on :3000):
 
 ```bash
 npm run test:catalog            # 73 assertions
-npm run test:providers          # 24 assertions — diagnostics for dead/slow endpoints
+npm run test:providers          # 51 assertions — dead/slow endpoints, missing/undecryptable keys
 ```
 
 If **Run now** says `fetch failed`, n8n cannot reach Jober — set **Jober public URL** in

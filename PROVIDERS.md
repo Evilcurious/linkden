@@ -6,6 +6,79 @@ checks whether your model is actually offered, then runs a real completion — s
 
 ---
 
+## OpenRouter: `Authentication rejected (401) — Missing Authentication header`
+
+```json
+{"error":{"message":"Missing Authentication header","code":401}}
+```
+
+**This is not a wrong, expired or out-of-credit key.** OpenRouter says *missing* because the
+request arrived with **no `Authorization` header at all**. A key that is present but wrong gets a
+different reply (`Invalid API key` / `User not found`). So the question is not "is my key good?"
+but "why did Jober send no key?"
+
+There are exactly two reasons, and the provider card now tells them apart:
+
+| Card shows | Meaning | Fix |
+|---|---|---|
+| `no key` | No key was ever saved for this provider | Edit the provider and paste the key |
+| `stored, cannot decrypt` | A key **is** saved, but this app secret cannot open it | Restore the secret, or paste the key again |
+
+### Cause 1 — no key saved
+
+The edit dialog's API key field is **blank on purpose**: leaving it blank keeps the stored key
+rather than erasing it. If the provider was created without a key (or the key was pasted into the
+wrong field), it stays empty. Open **Settings → AI providers → Edit**, paste your OpenRouter key
+from <https://openrouter.ai/keys> (it starts `sk-or-v1-`), save, then **Test connection**.
+
+Jober now checks this *before* making a request, so you get:
+
+> `openrouter: no API key is stored for this provider, so the request would be sent without an Authorization header.`
+
+instead of a confusing 401 — and nothing is sent over the network.
+
+### Cause 2 — the encryption secret changed
+
+Keys are encrypted with AES-256-GCM using `JOBER_APP_SECRET`, or the auto-generated
+**`data/.app-secret`** when that variable is unset. If the secret changes, every stored key becomes
+unreadable — and an unreadable key is sent as *no* key.
+
+This happens when:
+
+- `data/jober.db` was copied to a new install **without** `data/.app-secret` (release archives
+  deliberately exclude `data/`, so a fresh install generates a *new* secret);
+- `JOBER_APP_SECRET` was set, changed, or removed between restarts;
+- the container was recreated with a fresh volume for `data/`;
+- the database was restored from a backup that did not include the secret.
+
+Fix, in order of preference:
+
+1. **Restore the original secret.** Put the old `data/.app-secret` back next to `jober.db`, or set
+   `JOBER_APP_SECRET` to its original value, and restart. All keys become readable again.
+2. **Re-enter the keys.** If the secret is gone for good, open each provider and paste its key again.
+   The old ciphertext is useless, but nothing else is lost — jobs, applications and CVs are plaintext.
+
+> **Back up `data/jober.db` and `data/.app-secret` together.** Either one alone is not a backup of
+> your credentials.
+
+### Confirming which case you have
+
+**Diagnose** now has an explicit **API key** check:
+
+- `Stored and decrypted successfully` → the key is fine; a 401 then really is about the key itself.
+- `A key is stored but cannot be decrypted with the current app secret` → cause 2.
+- `No key stored — requests would carry no Authorization header` → cause 1.
+
+```bash
+curl -s localhost:3000/api/providers | python3 -c "import json,sys; [print(p['label'], p['apiKeyStatus']) for p in json.load(sys.stdin)['providers']]"
+# unset | ok | undecryptable
+```
+
+While no usable key exists, Jober reports **AI off** and uses its deterministic engine (heuristic
+matching, profile-rendered CVs, rule-based ATS review) instead of failing every action.
+
+---
+
 ## The catalog
 
 28 presets, grouped in **Settings → AI providers**. Every preset is just a base URL, a protocol
@@ -287,6 +360,6 @@ curl -s http://127.0.0.1:11434/api/tags
 Regression suite:
 
 ```bash
-npm run test:providers     # 24 assertions covering both failures and 8 other shapes
+npm run test:providers     # 51 assertions: dead/slow endpoints, missing and undecryptable keys
 npm run test:catalog       # 73 assertions: catalog integrity, Curiosity router, Azure, local servers
 ```
