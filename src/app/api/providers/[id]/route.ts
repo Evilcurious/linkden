@@ -16,7 +16,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     const result = await testProvider(id);
     run(
       `UPDATE providers SET last_test_at=datetime('now'), last_test_ok=?, last_test_note=? WHERE id=?`,
-      result.ok, `${result.note} (${result.latencyMs}ms)`, id,
+      result.ok, `${result.note}${result.hint ? ` — ${result.hint}` : ''} (${result.latencyMs}ms)`.slice(0, 1200), id,
     );
     return Response.json({ provider, providers: listProviders(), test: result });
   }

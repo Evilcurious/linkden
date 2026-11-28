@@ -29,6 +29,7 @@ application through the pipeline automatically.
 - [The five-minute tour](#the-five-minute-tour)
 - [How autofill works](#how-autofill-works)
 - [AI providers](#ai-providers)
+- [Provider troubleshooting](PROVIDERS.md)
 - [Job platforms](#job-platforms)
 - [Automations — build n8n workflows](#automations--build-n8n-workflows)
 - [n8n automation](#n8n-automation)
@@ -160,6 +161,10 @@ unset) and are never returned to the browser — only a masked hint.
 
 Add several; mark one **active**. The agent uses real tool calling with true token streaming on
 OpenAI-compatible endpoints, and a uniform fallback for Anthropic/Gemini.
+
+**Connection problems?** Every provider card has **Diagnose** — it probes `/models`, checks your model
+is actually offered, then runs a real completion, and explains the failure in plain language.
+See **[PROVIDERS.md](PROVIDERS.md)** for the Ollama loopback trap and reasoning-model token budgets.
 
 **No key?** Jober still works: a deterministic intent router runs the same tools, matching uses a
 transparent heuristic, CVs render from your profile, and reviews use a rule-based ATS audit. The UI
@@ -374,6 +379,7 @@ timeline tagged by source (`user`, `ai`, `gmail`, `n8n`, `notion`).
 | `JOBER_DB_PATH` | `$DATA_DIR/jober.db` | Override the DB file |
 | `JOBER_MAX_AGENT_STEPS` | `8` | Tool-call iterations per chat turn |
 | `JOBER_AI_TIMEOUT_MS` | `120000` | Provider request timeout |
+| `JOBER_TEST_MAX_TOKENS` | `512` | Completion budget for Test connection |
 | `JOBER_FETCH_TIMEOUT_MS` | `25000` | Job-board fetch timeout |
 | `JOBER_N8N_TIMEOUT_MS` | `90000` | Webhook timeout |
 | `JOBER_BROWSER_URL` | `http://jober-browser:8080` | Remote browser service |
@@ -400,6 +406,7 @@ configured in the UI and stored encrypted in SQLite.
 | `/api/autofill/[token]/report` | `POST` `OPTIONS` | Fill report from the browser |
 | `/api/profiles`, `/api/providers`, `/api/platforms` | `GET` `POST` | Collections |
 | `/api/{profiles,providers,platforms}/[id]` | `GET` `PATCH` `DELETE` | Items; providers accept `{test:true}` |
+| `/api/providers/[id]/diagnose` | `POST` | Reachability, model list, model check, completion |
 | `/api/settings` | `GET` `PATCH` | Typed settings; `{installDefaultPlatforms:true}` |
 | `/api/settings/secret` | `GET` | Reveal the n8n shared secret (same-origin only) |
 | `/api/gmail/sync` | `GET` `POST` | Status + tracked mail; sync, `{test:true}` |
@@ -427,6 +434,7 @@ npm run typecheck          # tsc --noEmit
 npm run build && npm start # production
 npm run test:autofill      # 24-assertion fill-engine test (jsdom)
 npm run test:automations   # 66-assertion n8n workflow/API test
+npm run test:providers     # 24-assertion provider diagnostics test
 npm run build:extension    # regenerate extension/filler.js from the TS source
 npm run icons              # re-render extension PNG icons (pure Python, no deps)
 npm run workflow:export    # write the placeholder n8n template

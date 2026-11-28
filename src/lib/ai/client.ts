@@ -18,7 +18,24 @@ export type CompleteResult = {
   providerId: string;
   model: string;
   finishReason: string;
+  /** True when the prose came from reasoning_content, not a final answer. */
+  reasoningOnly?: boolean;
 };
+
+import {
+  describeNetworkError, extractOpenAiText, embeddedError, explainEmpty,
+  explainBadJson, explainHttpStatus,
+} from './diagnostics';
+
+/** Error carrying an actionable hint, surfaced verbatim by the provider test UI. */
+export class ProviderError extends Error {
+  hint?: string;
+  constructor(note: string, hint?: string) {
+    super(note);
+    this.name = 'ProviderError';
+    this.hint = hint;
+  }
+}
 
 export class NoProviderError extends Error {
   constructor() {
@@ -71,9 +88,25 @@ async function fetchWithTimeout(url: string, init: RequestInit, signal?: AbortSi
   signal?.addEventListener('abort', onAbort);
   try {
     return await fetch(url, { ...init, signal: ctrl.signal });
+  } catch (e) {
+    // Node hides the useful part in error.cause — surface it with a fix.
+    const d = describeNetworkError(e, { baseUrl: url, timeoutMs: TIMEOUT_MS });
+    throw new ProviderError(d.note, d.hint);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Read a JSON body, turning HTML/garbage into an actionable error. */
+async function readJson(res: Response, baseUrl: string): Promise<Record<string, any>> {
+  const text = await res.text();
+  if (!text.trim()) throw new ProviderError('The provider returned an empty body.', 'Check the base URL and that the endpoint implements /chat/completions.');
+  try {
+    return JSON.parse(text) as Record<string, any>;
+  } catch {
+    const d = explainBadJson(text, baseUrl);
+    throw new ProviderError(d.note, d.hint);
   }
 }
 
@@ -252,20 +285,29 @@ export async function complete(o: CompleteOptions): Promise<CompleteResult> {
       headers: openAiHeaders(p),
       body: JSON.stringify(openAiBody(p, o, false)),
     }, o.signal);
-    if (!res.ok) throw new Error(`${p.kind}: ${await readError(res)}`);
-    const data = await res.json();
+    if (!res.ok) {
+      const d = explainHttpStatus(res.status, await res.text().catch(() => ''), { kind: p.kind, baseUrl: p.baseUrl });
+      throw new ProviderError(`${p.kind}: ${d.note}`, d.hint);
+    }
+    const data = await readJson(res, p.baseUrl);
+    const smuggled = embeddedError(data);
+    if (smuggled) throw new ProviderError(`${p.kind}: ${smuggled}`, 'The endpoint returned an error inside a 200 response. Check the model name and your quota.');
     const msg = data.choices?.[0]?.message ?? {};
     const toolCalls: ToolCall[] = (msg.tool_calls ?? []).map((t: Record<string, any>) => ({
       id: t.id,
       name: t.function?.name,
       arguments: safeParse(t.function?.arguments ?? '{}'),
     }));
+    const { text, reasoning } = extractOpenAiText(msg);
     return {
-      text: typeof msg.content === 'string' ? msg.content : '',
+      // Reasoning models put prose in reasoning_content; prefer the real answer,
+      // but never silently return nothing when only reasoning came back.
+      text: text || (toolCalls.length ? '' : reasoning),
       toolCalls,
       providerId: p.id,
       model: p.model,
       finishReason: data.choices?.[0]?.finish_reason ?? 'stop',
+      reasoningOnly: !text && Boolean(reasoning) && !toolCalls.length,
     };
   }
 
@@ -438,8 +480,11 @@ export async function completeJson<T>(o: Omit<CompleteOptions, 'json'> & { retri
   throw lastErr instanceof Error ? lastErr : new Error('JSON parsing failed');
 }
 
-export async function testProvider(providerId: string): Promise<{ ok: boolean; note: string; latencyMs: number }> {
+export const TEST_MAX_TOKENS = Number(process.env.JOBER_TEST_MAX_TOKENS || 512);
+
+export async function testProvider(providerId: string): Promise<{ ok: boolean; note: string; hint?: string; latencyMs: number }> {
   const started = Date.now();
+  const p = resolveProvider(providerId);
   try {
     const r = await complete({
       providerId,
@@ -447,13 +492,29 @@ export async function testProvider(providerId: string): Promise<{ ok: boolean; n
         { role: 'system', content: 'You are a connection test. Reply with exactly: JOBER OK' },
         { role: 'user', content: 'ping' },
       ],
-      maxTokens: 20,
+      // 20 tokens was not enough for reasoning models: they spent the whole
+      // budget thinking and returned content=null with finish_reason=length.
+      maxTokens: TEST_MAX_TOKENS,
       temperature: 0,
     });
     const latencyMs = Date.now() - started;
-    const ok = Boolean(r.text);
-    return { ok, note: ok ? `${r.model} replied "${r.text.trim().slice(0, 40)}"` : 'Empty response', latencyMs };
+    // A reasoning-only reply means the model never produced a final answer.
+    // That is a configuration problem, not a successful connection test.
+    if (r.text.trim() && !r.reasoningOnly) {
+      return { ok: true, note: `${r.model} replied "${r.text.trim().slice(0, 60)}"`, latencyMs };
+    }
+    const d = explainEmpty({
+      finishReason: r.finishReason,
+      reasoning: r.reasoningOnly ? r.text : '',
+      maxTokens: TEST_MAX_TOKENS,
+      kind: p.kind,
+      model: p.model,
+    });
+    return { ok: false, note: d.note, hint: d.hint, latencyMs };
   } catch (e) {
-    return { ok: false, note: e instanceof Error ? e.message : String(e), latencyMs: Date.now() - started };
+    const latencyMs = Date.now() - started;
+    if (e instanceof ProviderError) return { ok: false, note: e.message, hint: e.hint, latencyMs };
+    const d = describeNetworkError(e, { baseUrl: p.baseUrl, kind: p.kind, timeoutMs: TIMEOUT_MS });
+    return { ok: false, note: d.note, hint: d.hint, latencyMs };
   }
 }

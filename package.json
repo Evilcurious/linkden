@@ -15,7 +15,8 @@
     "test:autofill": "node scripts/test-autofill.mjs",
     "workflow:export": "node scripts/export-workflow.mjs",
     "postinstall": "node scripts/build-extension.mjs",
-    "test:automations": "node scripts/test-automations.mjs"
+    "test:automations": "node scripts/test-automations.mjs",
+    "test:providers": "node scripts/test-provider-diagnostics.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",

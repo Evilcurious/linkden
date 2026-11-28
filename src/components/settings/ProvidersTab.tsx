@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Plus, Trash2, Star, Zap, ExternalLink, KeyRound, Pencil } from 'lucide-react';
+import { Plus, Trash2, Star, Zap, ExternalLink, KeyRound, Pencil, Stethoscope, X } from 'lucide-react';
 import { useStore } from '../Store';
 import { Badge, Button, Card, Dot, Field, Input, Modal, Select, Toggle, SectionHead, Callout, timeAgo } from '../ui';
 import type { Provider } from '@/lib/types';
@@ -13,6 +13,9 @@ export function ProvidersTab() {
   const [form, setForm] = React.useState({ label: '', kind: 'openai', baseUrl: '', model: '', apiKey: '', temperature: 0.4, isDefault: false, enabled: true });
   const [saving, setSaving] = React.useState(false);
   const [testing, setTesting] = React.useState<string | null>(null);
+  const [diag, setDiag] = React.useState<Record<string, any> | null>(null);
+  const [diagBusy, setDiagBusy] = React.useState<string | null>(null);
+  const [lastHint, setLastHint] = React.useState<{ id: string; note: string; hint?: string } | null>(null);
 
   const catalog = data?.catalog.providers ?? [];
   const providers = data?.providers ?? [];
@@ -60,10 +63,24 @@ export function ProvidersTab() {
     try {
       const res = await fetch(`/api/providers/${p.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ test: true }) });
       const json = await res.json();
-      toast(json.test?.ok ? `${p.label}: ${json.test.note}` : `${p.label}: ${json.test?.note}`, json.test?.ok ? 'ok' : 'error');
+      const t = json.test ?? {};
+      toast(`${p.label}: ${t.note ?? 'no result'}`, t.ok ? 'ok' : 'error');
+      setLastHint(t.ok ? null : { id: p.id, note: t.note ?? 'Test failed', hint: t.hint });
       await refresh();
     } finally {
       setTesting(null);
+    }
+  };
+
+  const diagnose = async (p: Provider) => {
+    setDiagBusy(p.id);
+    setDiag(null);
+    try {
+      const res = await fetch(`/api/providers/${p.id}/diagnose`, { method: 'POST' });
+      const json = await res.json().catch(() => ({}));
+      setDiag({ ...json, label: p.label });
+    } finally {
+      setDiagBusy(null);
     }
   };
 
@@ -113,11 +130,19 @@ export function ProvidersTab() {
                     <span className="inline-flex items-center gap-1 text-ink-500"><Dot ok={p.lastTestOk} />{p.lastTestOk ? 'tested ok' : 'test failed'} · {timeAgo(p.lastTestAt)}</span>
                   )}
                 </div>
-                {p.lastTestNote && !p.lastTestOk && <p className="mt-1 line-clamp-2 text-[11px] text-red-600">{p.lastTestNote}</p>}
+                {p.lastTestNote && !p.lastTestOk && (
+                  <div className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5">
+                    <p className="text-[11px] font-medium leading-snug text-red-700">{lastHint?.id === p.id ? lastHint.note : p.lastTestNote.split(' — ')[0]}</p>
+                    {lastHint?.id === p.id && lastHint.hint && (
+                      <p className="mt-1 whitespace-pre-line text-[11px] leading-snug text-red-600/90">{lastHint.hint}</p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
               <Button size="sm" variant="quiet" loading={testing === p.id} onClick={() => void test(p)}>Test connection</Button>
+              <Button size="sm" variant="ghost" loading={diagBusy === p.id} icon={<Stethoscope className="h-3.5 w-3.5" />} onClick={() => void diagnose(p)}>Diagnose</Button>
               {!p.isDefault && <Button size="sm" variant="ghost" icon={<Star className="h-3.5 w-3.5" />} onClick={() => void makeDefault(p)}>Make active</Button>}
               <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => openEdit(p)}>Edit</Button>
               <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => void remove(p)}>Remove</Button>
@@ -179,6 +204,60 @@ export function ProvidersTab() {
             <Button variant="gold" loading={saving} onClick={() => void save()}>{editing ? 'Save changes' : 'Add provider'}</Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal open={Boolean(diag)} onClose={() => setDiag(null)} title={`Diagnosis — ${diag?.label ?? ''}`} wide>
+        {diag && (
+          <div className="space-y-3.5">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {diag.checks?.map((c: { label: string; ok: boolean; detail: string }) => (
+                <div key={c.label} className={`rounded-xl border px-3 py-2 ${c.ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-red-200 bg-red-50/60'}`}>
+                  <p className="flex items-center gap-1.5 text-[12px] font-semibold">
+                    <Dot ok={c.ok} />
+                    <span className={c.ok ? 'text-emerald-800' : 'text-red-700'}>{c.label}</span>
+                  </p>
+                  <p className="mt-0.5 break-words text-[11.5px] leading-snug text-ink-600">{c.detail}</p>
+                </div>
+              ))}
+            </div>
+
+            {diag.hint && (
+              <Callout tone="gold" title="What to do">
+                <span className="whitespace-pre-line">{diag.hint}</span>
+              </Callout>
+            )}
+
+            {diag.models?.length > 0 && (
+              <div className="rounded-xl border border-ink-200 bg-white p-3">
+                <p className="text-[12px] font-semibold text-ink-700">
+                  Models this endpoint offers ({diag.models.length})
+                </p>
+                <p className="mt-0.5 text-[11.5px] text-ink-400">
+                  Configured: <code className="rounded bg-ink-100 px-1">{diag.model}</code>
+                  {diag.modelKnown === false && <span className="ml-1 font-medium text-red-600">— not in this list</span>}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {diag.models.slice(0, 40).map((m: string) => (
+                    <span key={m} className={`rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] ${m === diag.model ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-ink-200 bg-ink-50 text-ink-600'}`}>{m}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-ink-200 bg-ink-50/60 p-3 text-[11.5px] text-ink-600">
+              <p><span className="font-medium text-ink-700">Endpoint:</span> <code className="break-all">{diag.baseUrl}</code></p>
+              <p className="mt-1"><span className="font-medium text-ink-700">Family:</span> {diag.family} · <span className="font-medium text-ink-700">key:</span> {diag.keySet ? 'set' : 'none'}{diag.needsKey === false ? ' (not required)' : ''}</p>
+              {diag.chat?.latencyMs != null && <p className="mt-1"><span className="font-medium text-ink-700">Completion latency:</span> {diag.chat.latencyMs}ms</p>}
+              {diag.inContainer && diag.loopback && (
+                <p className="mt-1 font-medium text-amber-700">Jober is in a container and the endpoint is loopback — that points at the container, not your host.</p>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-ink-200/70 pt-3">
+              <Button variant="ghost" icon={<X className="h-4 w-4" />} onClick={() => setDiag(null)}>Close</Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );
