@@ -28,7 +28,8 @@ export type Bootstrap = {
   };
   aiReady: boolean;
   catalog: {
-    providers: { kind: string; label: string; family: string; baseUrl: string; models: string[]; defaultModel: string; keyUrl: string; keyPrefix?: string; needsKey: boolean; note: string }[];
+    providers: { kind: string; label: string; family: string; baseUrl: string; models: string[]; defaultModel: string; keyUrl: string; keyPrefix?: string; needsKey: boolean; note: string; group: 'popular' | 'hosted' | 'local' | 'gateway'; fetchModels?: boolean; docsUrl?: string }[];
+    providerGroups: { id: string; label: string }[];
     adapters: { id: string; label: string; needsKey: boolean; keyHint?: string; description: string }[];
     defaultPlatforms: { name: string; url: string; adapter: string; notes: string; enabled: boolean }[];
   };

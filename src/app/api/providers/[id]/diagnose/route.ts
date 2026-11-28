@@ -27,8 +27,11 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
 
   const host = hostOf(p.baseUrl);
   const loopback = /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i.test(host);
+  const fallbackPort: Record<string, string> = { ollama: '11434', lmstudio: '1234', vllm: '8000', llamacpp: '8080', 'curiosity-spark': '8080', litellm: '4000', jan: '1337' };
+  let port = fallbackPort[p.kind] ?? '11434';
+  try { port = new URL(p.baseUrl).port || port; } catch { /* keep fallback */ }
   const containerWarning = loopback && runningInContainer()
-    ? `Jober is running in a container, so "${host}" refers to the container itself. If the model server runs on your host or another machine, use http://host.docker.internal:${new URL(p.baseUrl).port || '11434'}/v1 or its LAN IP.`
+    ? `Jober is running in a container, so "${host}" refers to the container itself. If the model server runs on your host or another machine, use http://host.docker.internal:${port}/v1 or its LAN IP.`
     : null;
 
   const checks = [

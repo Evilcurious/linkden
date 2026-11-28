@@ -202,6 +202,14 @@ Test the whole pipeline against a schema-faithful mock n8n:
 npm run test:automations        # 66 assertions
 ```
 
+Check the AI provider catalog, the Curiosity LLM Router, Azure OpenAI and the local-server presets
+against mock backends (needs Jober serving on :3000):
+
+```bash
+npm run test:catalog            # 71 assertions
+npm run test:providers          # 24 assertions — diagnostics for dead/slow endpoints
+```
+
 If **Run now** says `fetch failed`, n8n cannot reach Jober — set **Jober public URL** in
 Settings → n8n to an address your n8n can resolve.
 

@@ -81,7 +81,7 @@ export function hasProvider(): boolean {
 
 const TIMEOUT_MS = Number(process.env.JOBER_AI_TIMEOUT_MS || 120_000);
 
-async function fetchWithTimeout(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit, signal?: AbortSignal, kind?: string): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   const onAbort = () => ctrl.abort();
@@ -90,7 +90,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, signal?: AbortSi
     return await fetch(url, { ...init, signal: ctrl.signal });
   } catch (e) {
     // Node hides the useful part in error.cause — surface it with a fix.
-    const d = describeNetworkError(e, { baseUrl: url, timeoutMs: TIMEOUT_MS });
+    const d = describeNetworkError(e, { baseUrl: url, kind, timeoutMs: TIMEOUT_MS });
     throw new ProviderError(d.note, d.hint);
   } finally {
     clearTimeout(timer);
@@ -158,8 +158,29 @@ function openAiBody(p: Resolved, o: CompleteOptions, stream: boolean) {
   return body;
 }
 
+export const AZURE_API_VERSION = process.env.JOBER_AZURE_API_VERSION || '2024-10-21';
+
+/** Azure wants /chat/completions?api-version=… on a deployment-scoped path. */
+export function chatUrlFor(p: { kind: string; baseUrl: string }): string {
+  const base = p.baseUrl.replace(/\/+$/, '');
+  if (p.kind !== 'azure') return `${base}/chat/completions`;
+  // Split first: the path segment must go before any query string.
+  const q = base.indexOf('?');
+  const path = (q === -1 ? base : base.slice(0, q)).replace(/\/+$/, '');
+  const query = q === -1 ? '' : base.slice(q + 1);
+  const full = /\/chat\/completions$/.test(path) ? path : `${path}/chat/completions`;
+  const params = new URLSearchParams(query);
+  if (!params.has('api-version')) params.set('api-version', AZURE_API_VERSION);
+  return `${full}?${params.toString()}`;
+}
+
 function openAiHeaders(p: Resolved): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' };
+  // Azure uses an api-key header, not a bearer token.
+  if (p.kind === 'azure') {
+    if (p.key) h['api-key'] = p.key;
+    return h;
+  }
   if (p.key) h.Authorization = `Bearer ${p.key}`;
   if (p.kind === 'openrouter') {
     h['HTTP-Referer'] = process.env.JOBER_PUBLIC_URL || 'https://jober.local';
@@ -280,11 +301,11 @@ export async function complete(o: CompleteOptions): Promise<CompleteResult> {
   const p = resolveProvider(o.providerId);
 
   if (p.family === 'openai') {
-    const res = await fetchWithTimeout(`${p.baseUrl}/chat/completions`, {
+    const res = await fetchWithTimeout(chatUrlFor(p), {
       method: 'POST',
       headers: openAiHeaders(p),
       body: JSON.stringify(openAiBody(p, o, false)),
-    }, o.signal);
+    }, o.signal, p.kind);
     if (!res.ok) {
       const d = explainHttpStatus(res.status, await res.text().catch(() => ''), { kind: p.kind, baseUrl: p.baseUrl });
       throw new ProviderError(`${p.kind}: ${d.note}`, d.hint);
@@ -320,7 +341,7 @@ export async function complete(o: CompleteOptions): Promise<CompleteResult> {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(anthropicBody(p, o, false)),
-    }, o.signal);
+    }, o.signal, p.kind);
     if (!res.ok) throw new Error(`anthropic: ${await readError(res)}`);
     const data = await res.json();
     const blocks: Record<string, any>[] = data.content ?? [];
@@ -336,7 +357,7 @@ export async function complete(o: CompleteOptions): Promise<CompleteResult> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(geminiBody(o)),
-  }, o.signal);
+  }, o.signal, p.kind);
   if (!res.ok) throw new Error(`gemini: ${await readError(res)}`);
   const data = await res.json();
   const parts: Record<string, any>[] = data.candidates?.[0]?.content?.parts ?? [];
@@ -370,11 +391,11 @@ export async function* streamComplete(o: CompleteOptions): AsyncGenerator<Stream
     return;
   }
 
-  const res = await fetchWithTimeout(`${p.baseUrl}/chat/completions`, {
+  const res = await fetchWithTimeout(chatUrlFor(p), {
     method: 'POST',
     headers: openAiHeaders(p),
     body: JSON.stringify(openAiBody(p, o, true)),
-  }, o.signal);
+  }, o.signal, p.kind);
   if (!res.ok) throw new Error(`${p.kind}: ${await readError(res)}`);
   if (!res.body) {
     const r = await complete(o);

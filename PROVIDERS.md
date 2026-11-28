@@ -6,6 +6,128 @@ checks whether your model is actually offered, then runs a real completion — s
 
 ---
 
+## The catalog
+
+27 presets, grouped in **Settings → AI providers**. Every preset is just a base URL, a protocol
+family and a key hint — so anything OpenAI-, Anthropic- or Gemini-compatible works, including
+endpoints not listed here (use **Custom**).
+
+**Most used**
+
+| Provider | Base URL | Notes |
+|---|---|---|
+| OpenAI | `https://api.openai.com/v1` | |
+| Anthropic | `https://api.anthropic.com/v1` | Best CV prose |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | Native Gemini protocol |
+| Groq | `https://api.groq.com/openai/v1` | Cheapest fast scoring |
+| OpenRouter | `https://openrouter.ai/api/v1` | One key, hundreds of models |
+| DeepSeek | `https://api.deepseek.com/v1` | Cheap bulk scoring |
+
+**More hosted providers**
+
+| Provider | Base URL | Gotcha |
+|---|---|---|
+| Mistral | `https://api.mistral.ai/v1` | |
+| Together | `https://api.together.ai/v1` | `api.together.xyz` also works |
+| xAI Grok | `https://api.x.ai/v1` | |
+| Cerebras | `https://api.cerebras.ai/v1` | Very high throughput |
+| Fireworks | `https://api.fireworks.ai/inference/v1` | Path is `/inference/v1`, not `/v1` |
+| DeepInfra | `https://api.deepinfra.com/v1/openai` | Path is `/v1/openai`, in that order |
+| Moonshot Kimi | `https://api.moonshot.ai/v1` | China accounts: `api.moonshot.cn` |
+| Z.AI (GLM) | `https://api.z.ai/api/paas/v4` | Path is `/api/paas/v4` |
+| Alibaba Qwen | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | China: drop `-intl` |
+| Hugging Face | `https://router.huggingface.co/v1` | `:fastest` / `:cheapest` suffix picks the backend |
+| Nebius AI Studio | `https://api.studio.nebius.com/v1` | EU-hosted open weights |
+
+**Run on your own machine** — no key, model ids come from the server
+
+| Provider | Default base URL | Start it with |
+|---|---|---|
+| Ollama | `http://127.0.0.1:11434/v1` | `ollama serve` + `ollama pull …` |
+| LM Studio | `http://127.0.0.1:1234/v1` | Developer tab → Start Server |
+| vLLM | `http://127.0.0.1:8000/v1` | `vllm serve MODEL` |
+| llama.cpp | `http://127.0.0.1:8080/v1` | `llama-server -m model.gguf` |
+| Jan | `http://127.0.0.1:1337/v1` | Settings → Local API Server |
+| Curiosity Spark | `http://127.0.0.1:8080/v1` | Spark console, key `sk-spark-…` |
+
+**Gateways & proxies**
+
+| Provider | Base URL | Notes |
+|---|---|---|
+| Curiosity Studio (LLM Router) | `https://YOUR-SERVER/llm-router/openai/v1` | Model = provider UID |
+| Curiosity Studio (Anthropic) | `https://YOUR-SERVER/llm-router/anthropic/v1` | Same router, Messages protocol |
+| Azure OpenAI | `https://RESOURCE.openai.azure.com/openai/deployments/DEPLOYMENT` | `api-key` header + `api-version` |
+| LiteLLM proxy | `http://127.0.0.1:4000/v1` | Model names are your config aliases |
+| Custom | anything | Any compatible endpoint |
+
+### Fetch models
+
+Presets tagged **fetch models** have no guessable model ids. In the provider dialog, fill the base
+URL and key, then click **Fetch models**: Jober calls `GET {base}/models` and shows the real ids as
+clickable chips. It works before the provider is saved, and reuses the stored key when editing.
+
+```bash
+curl -s -X POST localhost:3000/api/providers/probe \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"curiosity","baseUrl":"https://curiosity.example.com/llm-router/openai/v1","apiKey":"<token>"}'
+```
+
+Saving is validated: an unknown kind, a missing base URL, or an empty model is rejected with a
+reason instead of silently falling back to `gpt-4o-mini`.
+
+---
+
+## Curiosity Studio
+
+Curiosity is **not a hosted model API**. It is a workspace that talks to your own LLM providers and
+exposes them through an **LLM Router**. Jober connects to that router.
+
+1. In Curiosity, configure at least one provider under **Manage → AI → LLM Providers**.
+2. Mint an endpoint token under **Manage → Access → Tokens** (`#/manage/access/tokens`). The token
+   acts as the user you pick, so choose one with access to those providers.
+3. In Jober add **Curiosity Studio (LLM Router)**:
+   - Base URL: `https://YOUR-SERVER/llm-router/openai/v1`
+   - API key: the endpoint token
+4. Click **Fetch models**. Curiosity advertises **each configured provider as a "model" whose id is
+   that provider's UID** (an unambiguous display name also works as an alias). Click the one you want.
+5. **Test connection**, then **Make active**.
+
+The Anthropic flavour is the same router with a different protocol: use
+**Curiosity Studio (Anthropic protocol)** and a base URL ending in `/v1`
+(`…/llm-router/anthropic/v1`) — Jober appends `/messages` itself and sends `x-api-key`.
+
+Router errors, decoded:
+
+| Status | Meaning | Fix |
+|---|---|---|
+| `401` | Token invalid, expired, or a session cookie instead of a token | Mint a fresh endpoint token |
+| `404` + `model_not_found` | The model string matches no provider | Use **Fetch models** and copy a real UID |
+| `404` without that code | Router path wrong | Must be `/llm-router/openai/v1` or `/llm-router/anthropic/v1` |
+| `503` | Provider resolved but unusable | It is disabled, has no upstream key, or its upstream is down |
+
+The router relays completions only — it does not expose Curiosity's retrieval or tools. Jober's own
+agent tools are unaffected.
+
+**Curiosity Spark** is the separate self-hosted inference server: OpenAI-compatible on port `8080`,
+keys look like `sk-spark-…`, and it puts chain-of-thought in `message.reasoning_content`, which
+Jober reads. Use the **Curiosity Spark** preset and **Fetch models** to see what it has loaded.
+
+---
+
+## Azure OpenAI
+
+Azure is not a plain base URL — it is deployment-scoped and uses a different auth header.
+
+- Base URL: `https://RESOURCE.openai.azure.com/openai/deployments/DEPLOYMENT`
+- Model: **the deployment name**, not the underlying model name
+- API key: KEY 1 from the Azure resource
+
+Jober appends `/chat/completions?api-version=…` and sends `api-key: …` instead of a bearer token.
+**Fetch models** rewrites the deployment path to the resource-scoped `/openai/models` list.
+Override the API version with `JOBER_AZURE_API_VERSION` if your resource requires a newer one.
+
+---
+
 ## `fetch failed` → now explains itself
 
 Node's `fetch` throws a bare `TypeError: fetch failed`; the real reason lives in `error.cause.code`.
@@ -145,6 +267,7 @@ Also: a key sent to an unknown proxy is visible to its operator. Do not reuse a 
 |---|---|---|
 | `JOBER_AI_TIMEOUT_MS` | `120000` | Per-request timeout for provider calls |
 | `JOBER_TEST_MAX_TOKENS` | `512` | Completion budget used by Test connection |
+| `JOBER_AZURE_API_VERSION` | `2024-10-21` | `api-version` sent to Azure OpenAI |
 
 ---
 
@@ -165,4 +288,5 @@ Regression suite:
 
 ```bash
 npm run test:providers     # 24 assertions covering both failures and 8 other shapes
+npm run test:catalog       # 71 assertions: catalog integrity, Curiosity router, Azure, local servers
 ```

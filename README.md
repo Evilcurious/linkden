@@ -87,8 +87,9 @@ For production, see [Deploying to a VPS](#deploying-to-a-vps).
 1. **Settings → Profile.** Fill identity, summary, skills, work experience (with numbers in your
    bullets), education, target roles and the standard eligibility answers. Save several presets if
    you're targeting different role types. Completeness is shown as a percentage.
-2. **Settings → AI providers.** Add one key — OpenAI, Claude, Gemini, Groq, OpenRouter, Mistral,
-   DeepSeek, Together, a local Ollama model, or any OpenAI-compatible endpoint. Click **Test
+2. **Settings → AI providers.** Pick from 27 presets — OpenAI, Claude, Gemini, Groq, OpenRouter,
+   DeepSeek, xAI, Cerebras, Fireworks, DeepInfra, Qwen, Curiosity Studio, Azure, a local Ollama /
+   LM Studio / vLLM server, or any OpenAI-compatible endpoint. Click **Fetch models**, then **Test
    connection**.
 3. **Settings → Job platforms.** **Install starter set** gives you Remotive, Arbeitnow, Himalayas and
    Jobicy — all key-free. Add your own boards by name + URL (use `{query}` / `{location}` placeholders).
@@ -156,15 +157,32 @@ unset) and are never returned to the browser — only a masked hint.
 | Mistral | OpenAI | EU-hosted option |
 | DeepSeek | OpenAI | Lowest cost per token at volume |
 | Together AI | OpenAI | Open-weight models at scale |
-| Ollama | OpenAI | Runs on your VPS; no data leaves the machine |
-| Custom | OpenAI | vLLM, LM Studio, LiteLLM, Azure proxy… |
+| xAI Grok | OpenAI | Strong agentic tool calling |
+| Cerebras | OpenAI | Very high throughput on open weights |
+| Fireworks AI | OpenAI | `/inference/v1`; open-weight hosting |
+| DeepInfra | OpenAI | `/v1/openai`; cheap open weights |
+| Moonshot Kimi | OpenAI | Very long context |
+| Z.AI (GLM) | OpenAI | `/api/paas/v4`; cheap, solid tool calling |
+| Alibaba Qwen | OpenAI | DashScope compatible mode |
+| Hugging Face | OpenAI | Inference router; `:fastest` picks the backend |
+| Nebius AI Studio | OpenAI | EU-hosted open weights |
+| **Curiosity Studio** | OpenAI **or** Anthropic | Your workspace's LLM Router; each "model" is a provider UID |
+| Curiosity Spark | OpenAI | Self-hosted GGUF server on port 8080 |
+| Azure OpenAI | OpenAI | Deployment path, `api-key` header, `api-version` handled for you |
+| LiteLLM proxy | OpenAI | One endpoint in front of 100+ providers |
+| Ollama / LM Studio / vLLM / llama.cpp / Jan | OpenAI | Run on your own machine; nothing leaves it |
+| Custom | OpenAI | Any compatible endpoint |
+
+Presets whose model ids cannot be guessed (Curiosity, Azure, every local server) are tagged
+**fetch models**: the provider dialog lists what the endpoint really serves and lets you click one.
 
 Add several; mark one **active**. The agent uses real tool calling with true token streaming on
 OpenAI-compatible endpoints, and a uniform fallback for Anthropic/Gemini.
 
 **Connection problems?** Every provider card has **Diagnose** — it probes `/models`, checks your model
 is actually offered, then runs a real completion, and explains the failure in plain language.
-See **[PROVIDERS.md](PROVIDERS.md)** for the Ollama loopback trap and reasoning-model token budgets.
+See **[PROVIDERS.md](PROVIDERS.md)** for the full catalog, the Curiosity router and Azure setup,
+the Ollama loopback trap and reasoning-model token budgets.
 
 **No key?** Jober still works: a deterministic intent router runs the same tools, matching uses a
 transparent heuristic, CVs render from your profile, and reviews use a rule-based ATS audit. The UI
@@ -407,6 +425,7 @@ configured in the UI and stored encrypted in SQLite.
 | `/api/profiles`, `/api/providers`, `/api/platforms` | `GET` `POST` | Collections |
 | `/api/{profiles,providers,platforms}/[id]` | `GET` `PATCH` `DELETE` | Items; providers accept `{test:true}` |
 | `/api/providers/[id]/diagnose` | `POST` | Reachability, model list, model check, completion |
+| `/api/providers/probe` | `POST` | List an endpoint's models before saving; `{kind,baseUrl,apiKey}` or `{providerId}` |
 | `/api/settings` | `GET` `PATCH` | Typed settings; `{installDefaultPlatforms:true}` |
 | `/api/settings/secret` | `GET` | Reveal the n8n shared secret (same-origin only) |
 | `/api/gmail/sync` | `GET` `POST` | Status + tracked mail; sync, `{test:true}` |
@@ -435,6 +454,7 @@ npm run build && npm start # production
 npm run test:autofill      # 24-assertion fill-engine test (jsdom)
 npm run test:automations   # 66-assertion n8n workflow/API test
 npm run test:providers     # 24-assertion provider diagnostics test
+npm run test:catalog       # 71-assertion catalog / Curiosity / Azure / local-server test
 npm run build:extension    # regenerate extension/filler.js from the TS source
 npm run icons              # re-render extension PNG icons (pure Python, no deps)
 npm run workflow:export    # write the placeholder n8n template

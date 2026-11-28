@@ -5,7 +5,7 @@ import { n8nStatus } from '@/lib/n8n';
 import { notionStatus } from '@/lib/notion';
 import { gmailStatus } from '@/lib/gmail';
 import { hasProvider } from '@/lib/ai/client';
-import { PROVIDER_CATALOG } from '@/lib/ai/catalog';
+import { PROVIDER_CATALOG, PROVIDER_GROUPS } from '@/lib/ai/catalog';
 import { ADAPTERS, DEFAULT_PLATFORMS } from '@/lib/jobs/adapters';
 
 export const runtime = 'nodejs';
@@ -24,6 +24,7 @@ export async function GET() {
     aiReady: hasProvider(),
     catalog: {
       providers: PROVIDER_CATALOG,
+      providerGroups: PROVIDER_GROUPS,
       adapters: Object.values(ADAPTERS).map(({ id, label, needsKey, keyHint, description }) => ({ id, label, needsKey, keyHint, description })),
       defaultPlatforms: DEFAULT_PLATFORMS,
     },
