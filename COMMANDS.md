@@ -177,6 +177,34 @@ JOBER_URL=https://jober.yourdomain.com npm run workflow:export
 
 ---
 
+## 4b. Automations (build workflows from the UI)
+
+No commands needed — it is all in the browser:
+
+1. n8n → **Settings → n8n API → Create an API key**, copy it.
+2. Jober → **Automations → Set up** → paste the n8n URL + key → **Connect to n8n**.
+3. Pick a recipe → set the schedule → **Create & activate in n8n**.
+
+Check the connection from the shell:
+
+```bash
+TOKEN=$(grep '^JOBER_ACCESS_TOKEN=' .env | cut -d= -f2)
+URL=$(grep '^JOBER_PUBLIC_URL=' .env | cut -d= -f2)
+
+curl -s "$URL/api/n8n/api/status?token=$TOKEN" | python3 -m json.tool
+curl -s "$URL/api/automations?token=$TOKEN" | python3 -c \
+  "import json,sys; [print(a['name'], '| active:', a['active'], '|', a['n8nWorkflowId']) for a in json.load(sys.stdin)['automations']]"
+```
+
+Test the whole pipeline against a schema-faithful mock n8n:
+
+```bash
+npm run test:automations        # 66 assertions
+```
+
+If **Run now** says `fetch failed`, n8n cannot reach Jober — set **Jober public URL** in
+Settings → n8n to an address your n8n can resolve.
+
 ## 5. Live prefill browser
 
 ```bash

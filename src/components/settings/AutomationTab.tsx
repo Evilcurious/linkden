@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Zap, Download, Play } from 'lucide-react';
+import { Zap, Download, Play, Workflow, KeyRound, ArrowRight } from 'lucide-react';
 import { useStore } from '../Store';
 import { Badge, Button, Card, Field, Input, Toggle, SectionHead, Callout, CopyButton } from '../ui';
 
@@ -10,6 +10,7 @@ export function AutomationTab() {
   const [form, setForm] = React.useState({
     n8nEnabled: false, n8nBaseUrl: '', n8nSearchWebhook: '', n8nApplyWebhook: '', n8nGmailWebhook: '', n8nNotionWebhook: '', publicBaseUrl: '',
   });
+  const [apiKey, setApiKey] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [firing, setFiring] = React.useState<string | null>(null);
   const [secret, setSecret] = React.useState('');
@@ -35,7 +36,10 @@ export function AutomationTab() {
   const save = async () => {
     setSaving(true);
     try {
-      await fetch('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+      const payload: Record<string, unknown> = { ...form };
+      if (apiKey.trim()) payload.n8nApiKey = apiKey.trim();
+      await fetch('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      setApiKey('');
       await refresh();
       toast('Automation settings saved');
     } finally {
@@ -80,13 +84,39 @@ export function AutomationTab() {
         }
       />
 
+      <Card className="border-gold-300 bg-gold-50/50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gold-sheen text-white"><Workflow className="h-4 w-4" /></span>
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold text-ink-900">Build workflows without JSON</p>
+              <p className="mt-0.5 text-[12px] leading-snug text-ink-500">
+                The Automations page turns plain-English recipes into real n8n workflows, sends them to your VPS and activates them.
+                Add your API key below first.
+              </p>
+            </div>
+          </div>
+          <a href="/automations" className="btn-gold shrink-0 gap-1.5 rounded-lg px-3 py-2 text-[13px]">
+            Open Automations <ArrowRight className="h-3.5 w-3.5" />
+          </a>
+        </div>
+        <div className="mt-3">
+          <Field label="n8n API key" hint="n8n → Settings → n8n API → Create an API key. Stored encrypted; lets Jober create and activate workflows for you.">
+            <div className="flex items-center gap-2">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-ink-200 bg-white text-gold-600"><KeyRound className="h-4 w-4" /></span>
+              <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={data?.settings.n8nApiKeySet ? `Saved: ${data.settings.n8nApiKeyMasked}` : 'eyJhbGciOiJIUzI1NiIs…'} />
+            </div>
+          </Field>
+        </div>
+      </Card>
+
       <Card className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-violet-600"><Zap className="h-4 w-4" /></span>
             <div>
-              <p className="text-[14px] font-semibold text-ink-900">Connection</p>
-              <p className="mt-0.5 text-[12px] text-ink-400">Import the generated workflow into n8n — every URL and the shared secret are already wired in.</p>
+              <p className="text-[14px] font-semibold text-ink-900">Manual connection (optional)</p>
+              <p className="mt-0.5 text-[12px] text-ink-400">Manual route: import the generated workflow into n8n yourself. Use this if you prefer not to give Jober an API key.</p>
             </div>
           </div>
           <Badge tone={data?.integrations.n8n.ready ? 'green' : 'ink'}>{data?.integrations.n8n.ready ? 'ready' : 'not configured'}</Badge>

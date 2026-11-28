@@ -23,7 +23,7 @@ const EXEMPT = [
  * This list must stay narrow: a blanket header bypass would let anyone reach
  * /api/settings/secret and read the very secret that protects the callbacks.
  */
-const SECRET_AUTH_ROUTES = ['/api/gmail/sync', '/api/notion/sync'];
+const SECRET_AUTH_ROUTES = ['/api/gmail/sync', '/api/notion/sync', '/api/automation/execute'];
 
 export function middleware(req: NextRequest) {
   const required = process.env.JOBER_ACCESS_TOKEN;

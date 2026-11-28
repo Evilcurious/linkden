@@ -29,6 +29,7 @@ application through the pipeline automatically.
 - [How autofill works](#how-autofill-works)
 - [AI providers](#ai-providers)
 - [Job platforms](#job-platforms)
+- [Automations — build n8n workflows](#automations--build-n8n-workflows)
 - [n8n automation](#n8n-automation)
 - [Notion](#notion)
 - [Gmail](#gmail)
@@ -53,7 +54,7 @@ application through the pipeline automatically.
 | 📊 **Track** | Applied / screening / assessment / interview / offer / rejected, response and interview rates, per-platform breakdown, 30-day activity chart. |
 | 📬 **Auto-update** | Reads Gmail, classifies employer replies, moves applications to the right stage. Read-only. |
 | 🗂️ **Notion** | Mirrors the whole job + application list into a Notion database it creates for you. Pull manual stage edits back. |
-| ⚙️ **n8n** | Generated, importable workflow: search bridge, prefill driver, scheduled Gmail + Notion sync. |
+| ⚙️ **n8n** | **Build workflows from the UI** — pick a recipe, Jober writes it into your n8n, activates it and runs it. No JSON, no credentials to create. |
 | 👤 **Presets** | Multiple candidate profiles — one per role type — switchable at any time. |
 
 ## Quick start
@@ -99,7 +100,8 @@ For production, see [Deploying to a VPS](#deploying-to-a-vps).
    are left for you. Attach the CV, submit, then click **I submitted this application**.
 8. **Settings → Gmail.** Connect, then ask *"did I get any mail from those platforms?"* — stages update
    themselves.
-9. **Settings → Notion** and **Settings → n8n** to make the whole thing run on a schedule.
+9. **Automations** — connect your n8n with an API key, pick a recipe like *Find new jobs every morning*, press **Create & activate in n8n**. Jober builds the workflow on your VPS and switches it on.
+10. **Settings → Notion** to mirror the job list.
 
 ## How autofill works
 
@@ -180,6 +182,35 @@ Use `{query}` and `{location}` in the URL, or set `config.searchUrl` for a separ
 to your search webhook and expects `{ jobs: [...] }` back.
 
 Starter set also includes pre-configured (disabled) entries for LinkedIn, Indeed, Rozee.pk and Bayt.
+
+## Automations — build n8n workflows
+
+Full guide: **[AUTOMATIONS.md](AUTOMATIONS.md)**.
+
+Connect the n8n on your VPS once (**Automations → Set up** → n8n URL + API key from
+n8n → Settings → n8n API), then pick a recipe:
+
+*Find new jobs every morning* · *Draft applications for my best matches* · *Watch my inbox and update
+statuses* · *Ping me about interviews and offers* · *Keep Notion up to date* · *Weekly pipeline digest* ·
+*Prefill approved forms* · *Build your own*
+
+Choose the schedule, filters and where to notify you (Discord / Slack / Telegram / any webhook), then
+press **Create & activate in n8n**. Jober compiles a real n8n workflow, pushes it over n8n's REST API
+and activates it.
+
+```
+Schedule Trigger (daily 08:00) ─┐
+                                ├─▶ Search & rank jobs ─▶ IF changed > 0 ─▶ Notify Discord
+Run now from Jober (webhook) ───┘                                    └────▶ Nothing new
+```
+
+Every step is an HTTP node calling Jober with the shared secret, so **there are no n8n credentials to
+set up**. Each automation also gets a webhook trigger, so **Run now** works from the UI, and **Runs**
+shows n8n's execution history. Open any workflow in n8n to extend it.
+
+```bash
+npm run test:automations   # 66 assertions against n8n's real API schema
+```
 
 ## n8n automation
 
@@ -288,6 +319,7 @@ src/
     applications/             CV review, answer editor, cover letter, timeline, live-form link
     inbox/                    classified employer emails
     settings/                 profile · providers · platforms · n8n · notion · gmail · data
+    automations/              recipe builder → creates & activates n8n workflows
     apply/[token]/            standalone prefilled-application review page
     cv/[id]/print/            print-optimised CV → Save as PDF
     api/                      28 REST + SSE endpoints
@@ -312,13 +344,15 @@ src/
       tools.ts                16 tools the model can call
       fallback.ts             rule-based intent router (no API key needed)
     n8n.ts                    dispatch + authenticated inbound callbacks
+    n8n-api.ts                n8n REST client + strict payload sanitiser
+    automations.ts            recipe catalog, workflow compiler, storage
     n8n-workflow.ts           generates the importable workflow
     notion.ts                 database provisioning, upsert sync, stage pull-back
     gmail.ts                  OAuth + IMAP, classification, stage updates
   components/                 design system, shell, chat, artifacts, settings tabs
 extension/                    Chrome MV3 autofill extension (filler.js is generated)
 automation/browser/           Playwright + Xvfb + noVNC remote browser service
-n8n/jober-workflow.json       placeholder workflow template
+n8n/jober-workflow.json       placeholder workflow template (manual import route)
 scripts/                      seed, autofill tests, extension build, icon render, workflow export
 deploy/Caddyfile              automatic HTTPS
 ```
@@ -342,6 +376,7 @@ timeline tagged by source (`user`, `ai`, `gmail`, `n8n`, `notion`).
 | `JOBER_FETCH_TIMEOUT_MS` | `25000` | Job-board fetch timeout |
 | `JOBER_N8N_TIMEOUT_MS` | `90000` | Webhook timeout |
 | `JOBER_BROWSER_URL` | `http://jober-browser:8080` | Remote browser service |
+| `JOBER_INTERNAL_URL` | loopback | Address n8n uses to reach Jober (compose sets `http://jober:3000`) |
 | `TZ` | `UTC` | Timezone for schedules and dates |
 
 Everything else — providers, platforms, thresholds, demo mode, Notion, Gmail, n8n webhooks — is
@@ -372,6 +407,14 @@ configured in the UI and stored encrypted in SQLite.
 | `/api/n8n/trigger` | `GET` `POST` | Status; fire a webhook |
 | `/api/n8n/callback` | `GET` `POST` | Authenticated inbound results |
 | `/api/n8n/workflow` | `GET` | Download the wired workflow (`?preview=1` for JSON) |
+| `/api/automations` | `GET` `POST` | List recipes + automations; create and deploy to n8n |
+| `/api/automations/[id]` | `GET` `PATCH` `DELETE` | Detail + preview; edit & re-deploy; delete |
+| `/api/automations/[id]/toggle` | `POST` | Activate / pause in n8n |
+| `/api/automations/[id]/run` | `POST` | Run via n8n webhook, or `?direct=1` inside Jober |
+| `/api/automations/preview` | `POST` | Compile to n8n JSON without deploying |
+| `/api/n8n/api/status` | `GET` `POST` | Test/save the n8n REST connection |
+| `/api/n8n/api/executions` | `GET` | Recent n8n runs |
+| `/api/automation/execute` | `POST` | The action endpoint every generated workflow calls |
 | `/api/stats` | `GET` | Dashboard numbers + run log |
 | `/api/seed` | `POST` `DELETE` | Load sample workspace / clear job data |
 
@@ -382,6 +425,7 @@ npm run dev                # dev server on 0.0.0.0:3000
 npm run typecheck          # tsc --noEmit
 npm run build && npm start # production
 npm run test:autofill      # 24-assertion fill-engine test (jsdom)
+npm run test:automations   # 66-assertion n8n workflow/API test
 npm run build:extension    # regenerate extension/filler.js from the TS source
 npm run icons              # re-render extension PNG icons (pure Python, no deps)
 npm run workflow:export    # write the placeholder n8n template

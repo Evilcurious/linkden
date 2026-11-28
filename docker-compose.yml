@@ -27,6 +27,8 @@ services:
       JOBER_APP_SECRET: ${JOBER_APP_SECRET:?set JOBER_APP_SECRET in .env}
       JOBER_ACCESS_TOKEN: ${JOBER_ACCESS_TOKEN:-}
       JOBER_PUBLIC_URL: ${JOBER_PUBLIC_URL:-http://localhost:3000}
+      # Address n8n uses to reach Jober inside the compose network.
+      JOBER_INTERNAL_URL: http://jober:3000
       JOBER_BROWSER_URL: http://jober-browser:8080
       JOBER_MAX_AGENT_STEPS: ${JOBER_MAX_AGENT_STEPS:-8}
       JOBER_AI_TIMEOUT_MS: ${JOBER_AI_TIMEOUT_MS:-120000}

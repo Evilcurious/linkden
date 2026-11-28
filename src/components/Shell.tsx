@@ -17,6 +17,7 @@ const NAV = [
   { href: '/jobs', label: 'Jobs', icon: Briefcase, hint: 'Discovered & ranked' },
   { href: '/applications', label: 'Applications', icon: Send, hint: 'CVs, prefills, stages' },
   { href: '/inbox', label: 'Inbox', icon: Mail, hint: 'Employer replies from Gmail' },
+  { href: '/automations', label: 'Automations', icon: Zap, hint: 'Build n8n workflows' },
   { href: '/settings', label: 'Settings', icon: SettingsIcon, hint: 'Profile, providers, platforms' },
 ];
 

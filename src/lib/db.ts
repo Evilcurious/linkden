@@ -183,6 +183,25 @@ CREATE TABLE IF NOT EXISTS mail_messages (
   processed_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS automations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  recipe_id TEXT NOT NULL,
+  description TEXT,
+  config TEXT NOT NULL DEFAULT '{}',
+  n8n_workflow_id TEXT,
+  n8n_workflow_name TEXT,
+  webhook_path TEXT,
+  active INTEGER NOT NULL DEFAULT 0,
+  last_deployed_at TEXT,
+  last_run_at TEXT,
+  last_result TEXT,
+  last_error TEXT,
+  run_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS sync_runs (
   id          TEXT PRIMARY KEY,
   kind        TEXT NOT NULL,

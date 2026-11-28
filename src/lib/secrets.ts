@@ -67,6 +67,7 @@ export type Settings = {
   n8nGmailWebhook: string;
   n8nNotionWebhook: string;
   n8nCallbackSecret: string;
+  n8nApiKey: string;
   notionEnabled: boolean;
   notionToken: string;
   notionParentPageId: string;
@@ -101,6 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   n8nGmailWebhook: '',
   n8nNotionWebhook: '',
   n8nCallbackSecret: '',
+  n8nApiKey: '',
   notionEnabled: false,
   notionToken: '',
   notionParentPageId: '',
@@ -132,6 +134,7 @@ const SECRET_KEYS = new Set([
   'gmailRefreshToken',
   'gmailImapPassword',
   'n8nCallbackSecret',
+  'n8nApiKey',
 ]);
 
 export function getSettings(): Settings {
@@ -188,5 +191,8 @@ export function publicSettings() {
     gmailImapPasswordSet: Boolean(s.gmailImapPassword),
     gmailOauthState: '',
     n8nCallbackSecretSet: Boolean(s.n8nCallbackSecret),
+    n8nApiKey: '',
+    n8nApiKeySet: Boolean(s.n8nApiKey),
+    n8nApiKeyMasked: s.n8nApiKey ? `${s.n8nApiKey.slice(0, 12)}…${s.n8nApiKey.slice(-4)}` : '',
   };
 }

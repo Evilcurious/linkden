@@ -14,7 +14,8 @@
     "icons": "python3 scripts/make-icons.py",
     "test:autofill": "node scripts/test-autofill.mjs",
     "workflow:export": "node scripts/export-workflow.mjs",
-    "postinstall": "node scripts/build-extension.mjs"
+    "postinstall": "node scripts/build-extension.mjs",
+    "test:automations": "node scripts/test-automations.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",

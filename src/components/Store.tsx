@@ -4,12 +4,14 @@ import React from 'react';
 import type { Job, Platform, Profile, Provider, Stats, Application, CvReview, MailMessage } from '@/lib/types';
 import type { Settings } from '@/lib/secrets';
 
-export type PublicSettings = Omit<Settings, 'notionToken' | 'gmailClientSecret' | 'gmailRefreshToken' | 'gmailImapPassword'> & {
+export type PublicSettings = Omit<Settings, 'notionToken' | 'gmailClientSecret' | 'gmailRefreshToken' | 'gmailImapPassword' | 'n8nApiKey'> & {
   notionTokenSet: boolean;
   gmailClientSecretSet: boolean;
   gmailRefreshTokenSet: boolean;
   gmailImapPasswordSet: boolean;
   n8nCallbackSecretSet: boolean;
+  n8nApiKeySet: boolean;
+  n8nApiKeyMasked: string;
 };
 
 export type Bootstrap = {
