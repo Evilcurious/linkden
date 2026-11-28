@@ -25,6 +25,7 @@ application through the pipeline automatically.
 
 - [What it does](#what-it-does)
 - [Quick start](#quick-start)
+- [Running on your laptop](LAPTOP.md)
 - [The five-minute tour](#the-five-minute-tour)
 - [How autofill works](#how-autofill-works)
 - [AI providers](#ai-providers)
