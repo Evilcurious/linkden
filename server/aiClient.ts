@@ -442,6 +442,11 @@ function smartFallbackCV(userText: string, preset?: CandidatePreset | null): Gen
     'TypeScript', 'JavaScript', 'React', 'Next.js', 'Node.js', 'Python', 'SQL', 'PostgreSQL',
     'AWS', 'Docker', 'Kubernetes', 'GraphQL', 'REST APIs', 'Tailwind CSS', 'Power BI',
     'Tableau', 'Snowflake', 'dbt', 'Excel', 'Figma', 'CI/CD', 'Git', 'LLMs', 'A/B Testing',
+    'Sales Management', 'B2B Sales', 'B2C Sales', 'Business Development', 'Lead Generation',
+    'Account Management', 'Key Accounts', 'CRM', 'Salesforce', 'HubSpot', 'Negotiation',
+    'Revenue Growth', 'Team Leadership', 'Pipeline Management', 'FMCG', 'Retail Sales',
+    'Digital Marketing', 'SEO', 'Google Ads', 'Operations', 'Supply Chain', 'Finance',
+    'Accounting', 'HR', 'Recruitment', 'Customer Success', 'Project Management',
   ];
   const detectedFromText = knownKeywords.filter((k) =>
     userText.toLowerCase().includes(k.toLowerCase()),
@@ -572,31 +577,43 @@ Return ONLY valid JSON with no markdown commentary.`;
 }
 
 export function buildDirectBoardLinks(cv: GeneratedCV, queryHint?: string): DirectBoardLink[] {
-  const role = (queryHint || cv.headline || cv.skills.slice(0, 2).join(' ') || 'Software Engineer').trim();
-  const loc = cv.location || 'Remote';
+  const role = (queryHint || cv.headline || cv.skills.slice(0, 2).join(' ') || 'Sales Manager').trim();
+  const rawLoc = (cv.location || 'Lahore').trim();
+  const cleanLoc = rawLoc.replace(/\(.*?\)/g, '').split('/')[0].trim() || 'Lahore';
   const primarySkill = cv.skills[0] || '';
   const q = `${role} ${primarySkill}`.trim();
+  const rozeeQuery = `${role} ${cleanLoc}`.trim();
 
   return [
     {
-      label: `LinkedIn Jobs: ${role}`,
+      label: `Rozee.pk: ${role} (${cleanLoc})`,
+      platform: 'Rozee.pk',
+      url: `https://www.rozee.pk/job/jsearch/q/${encodeURIComponent(rozeeQuery)}/`,
+    },
+    {
+      label: `Indeed Pakistan: ${role} (${cleanLoc})`,
+      platform: 'Indeed Pakistan',
+      url: `https://pk.indeed.com/jobs?q=${encodeURIComponent(role)}&l=${encodeURIComponent(cleanLoc)}`,
+    },
+    {
+      label: `LinkedIn Jobs: ${role} (${cleanLoc})`,
       platform: 'LinkedIn',
-      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(q)}&location=${encodeURIComponent(loc)}`,
+      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(cleanLoc)}`,
+    },
+    {
+      label: `Mustakbil.com: ${role}`,
+      platform: 'Mustakbil',
+      url: `https://www.mustakbil.com/jobs/search?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(cleanLoc)}`,
     },
     {
       label: `Google Jobs: ${role}`,
       platform: 'Google',
-      url: `https://www.google.com/search?q=${encodeURIComponent(`${q} jobs ${loc}`)}&ibp=htl;jobs`,
+      url: `https://www.google.com/search?q=${encodeURIComponent(`${role} jobs in ${cleanLoc}`)}&ibp=htl;jobs`,
     },
     {
-      label: `Indeed: ${role}`,
-      platform: 'Indeed',
-      url: `https://www.indeed.com/jobs?q=${encodeURIComponent(q)}&l=${encodeURIComponent(loc)}`,
-    },
-    {
-      label: `Greenhouse / Lever Direct ATS`,
-      platform: 'Google ATS',
-      url: `https://www.google.com/search?q=${encodeURIComponent(`site:boards.greenhouse.io OR site:jobs.lever.co "${role}" ${primarySkill}`)}`,
+      label: `Google Multi-Site (Rozee + Indeed + LinkedIn)`,
+      platform: 'Google Search',
+      url: `https://www.google.com/search?q=${encodeURIComponent(`(site:rozee.pk OR site:pk.indeed.com OR site:linkedin.com/jobs) "${role}" "${cleanLoc}" ${primarySkill ? `"${primarySkill}"` : ''}`.trim())}`,
     },
   ];
 }
@@ -609,11 +626,12 @@ export async function buildJobResearchBrief(params: {
 }): Promise<AIResearchBrief> {
   const { cv, provider, queryHint, skipExternalAI } = params;
   const topSkills = cv.skills.slice(0, 6);
-  const role = queryHint || cv.headline || 'Software Engineer';
+  const role = queryHint || cv.headline || 'Sales Manager';
+  const cleanLoc = (cv.location || 'Lahore').replace(/\(.*?\)/g, '').split('/')[0].trim() || 'Lahore';
   const directBoardLinks = buildDirectBoardLinks(cv, role);
 
   if (!skipExternalAI && provider.providerType !== 'smart-builtin') {
-    const systemPrompt = `You are a Job Market Researcher. Do NOT invent fake job URLs. Give target companies currently known for hiring this profile, exact Boolean search queries for LinkedIn/Google/ATS boards, salary range, and strategy.
+    const systemPrompt = `You are a Job Market Researcher. Do NOT invent fake job URLs. Give target companies hiring for this role in the candidate's region, exact Boolean search queries for Rozee.pk, Indeed Pakistan, LinkedIn, and Google Jobs, salary range, and strategy.
 Return ONLY valid JSON:
 {
   "targetCompanies": ["string"],
@@ -643,26 +661,25 @@ Return ONLY valid JSON:
   }
 
   const primarySkill = topSkills[0] || 'Core Domain';
-  const secondarySkill = topSkills[1] || 'Systems';
-  const isRemote = cv.location.toLowerCase().includes('remote') || !cv.location;
+  const secondarySkill = topSkills[1] || 'Leadership';
+  const isRemote = cv.location.toLowerCase().includes('remote');
 
   return {
     targetCompanies: [
-      'Stripe',
-      'Linear',
-      'Vercel',
-      'Datadog',
-      'GitLab',
-      'Atlassian',
+      'Regional & Multinational Enterprises',
+      'Fast-Growing SaaS & Tech Companies',
+      'FMCG & Retail Leaders',
+      'Telecom & FinTech Employers',
+      'Top Hiring Teams on Rozee.pk / LinkedIn',
     ],
     booleanSearchQueries: [
-      `"${role}" (${topSkills.slice(0, 3).map((s) => `"${s}"`).join(' OR ')}) ${isRemote ? 'Remote' : `"${cv.location}"`}`,
+      `(site:rozee.pk OR site:pk.indeed.com) "${role}" "${cleanLoc}"`,
+      `site:linkedin.com/jobs "${role}" (${topSkills.slice(0, 3).map((s) => `"${s}"`).join(' OR ')}) "${isRemote ? 'Remote' : cleanLoc}"`,
       `site:boards.greenhouse.io OR site:jobs.lever.co "${role}" "${primarySkill}"`,
-      `site:linkedin.com/jobs/view "${role}" "${secondarySkill}"`,
     ],
     directBoardLinks,
-    marketSalaryRange: 'Check live listings & local benchmarks for exact bands',
-    strategyTip: `Lead your applications with "${primarySkill}" and "${secondarySkill}" measurable outcomes; click the direct LinkedIn / Google Jobs / Greenhouse links above for live openings.`,
+    marketSalaryRange: 'Check live Rozee.pk, Indeed & LinkedIn listings for exact local bands',
+    strategyTip: `Lead your applications with "${primarySkill}" and "${secondarySkill}" measurable achievements; use the Rozee.pk, Indeed Pakistan, LinkedIn, and Google links above to open live filtered searches immediately.`,
   };
 }
 

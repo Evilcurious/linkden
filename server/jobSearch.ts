@@ -27,7 +27,7 @@ interface RawJob {
 async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 6000,
+  timeoutMs = 6500,
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -35,7 +35,9 @@ async function fetchWithTimeout(
     return await fetch(url, {
       ...init,
       headers: {
-        'User-Agent': 'LinkDenCareerStudio/1.0',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/json,application/xhtml+xml,*/*',
         ...(init.headers || {}),
       },
       signal: controller.signal,
@@ -50,6 +52,8 @@ function stripHtml(raw: unknown): string {
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -62,17 +66,132 @@ function extractSkillsFromText(text: string): string[] {
     'Power BI', 'Tableau', 'Looker', 'Excel', 'A/B Testing', 'Statistics', 'FastAPI', 'Django',
     'Figma', 'Design Systems', 'Product Strategy', 'SEO', 'HubSpot', 'LLMs', 'RAG', 'Git',
     'C#', '.NET', 'PHP', 'Laravel', 'Ruby', 'Rails', 'Vue', 'Angular', 'Flutter', 'React Native',
+    'Sales Management', 'B2B Sales', 'B2C Sales', 'Business Development', 'Lead Generation',
+    'Account Management', 'Key Accounts', 'CRM', 'Salesforce', 'Negotiation', 'Revenue Growth',
+    'Team Leadership', 'Pipeline Management', 'FMCG', 'Retail Sales', 'Digital Marketing',
+    'Google Ads', 'Meta Ads', 'Operations', 'Supply Chain', 'Finance', 'Accounting', 'HR',
+    'Recruitment', 'Customer Success', 'Project Management', 'Communication',
   ];
   const lower = text.toLowerCase();
   return known.filter((s) => lower.includes(s.toLowerCase())).slice(0, 10);
 }
 
+function parseJsonLdJobPostings(
+  html: string,
+  platformName: string,
+  defaultLoc: string,
+): RawJob[] {
+  const jobs: RawJob[] = [];
+  const scriptRegex =
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = scriptRegex.exec(html)) !== null) {
+    try {
+      const json = JSON.parse(match[1].trim()) as unknown;
+      const items = Array.isArray(json)
+        ? json
+        : (json as { '@graph'?: unknown[] })['@graph'] || [json];
+
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        if (rec['@type'] !== 'JobPosting') continue;
+
+        const title = stripHtml(rec.title);
+        if (!title) continue;
+
+        const org = rec.hiringOrganization as { name?: string } | undefined;
+        const jobLoc = rec.jobLocation as
+          | { address?: { addressLocality?: string; addressCountry?: string } }
+          | Array<{ address?: { addressLocality?: string; addressCountry?: string } }>
+          | undefined;
+        const locObj = Array.isArray(jobLoc) ? jobLoc[0] : jobLoc;
+        const locStr = [
+          locObj?.address?.addressLocality,
+          locObj?.address?.addressCountry,
+        ]
+          .filter(Boolean)
+          .join(', ');
+
+        const desc = stripHtml(rec.description);
+        const baseSal = rec.baseSalary as
+          | { currency?: string; value?: { minValue?: number; maxValue?: number; value?: number } }
+          | undefined;
+        const salVal = baseSal?.value;
+        const salary = salVal?.minValue && salVal?.maxValue
+          ? `${baseSal?.currency || ''} ${salVal.minValue} - ${salVal.maxValue}`.trim()
+          : salVal?.value
+            ? `${baseSal?.currency || ''} ${salVal.value}`.trim()
+            : 'See listing';
+
+        jobs.push({
+          id: `${platformName.toLowerCase()}-ld-${jobs.length}`,
+          title,
+          company: stripHtml(org?.name || 'Hiring Company'),
+          location: locStr || defaultLoc,
+          workType: String(rec.jobLocationType || '').toLowerCase().includes('telecommute')
+            ? 'Remote'
+            : 'Onsite / Hybrid',
+          salary,
+          platform: platformName,
+          sourceMode: 'live-api',
+          applyUrl: String(rec.url || ''),
+          postedAt: String(rec.datePosted || 'Recent').slice(0, 10),
+          description: desc.slice(0, 420) || `${title} opening on ${platformName}.`,
+          requiredSkills: extractSkillsFromText(`${title} ${desc}`),
+        });
+      }
+    } catch {
+      // ignore malformed JSON-LD blocks
+    }
+  }
+  return jobs;
+}
+
+function parseRozeeHtmlLinks(html: string, defaultLoc: string): RawJob[] {
+  const jobs: RawJob[] = [];
+  const seen = new Set<string>();
+  const linkRegex =
+    /<a[^>]+href=["'](https?:\/\/(?:www\.)?rozee\.pk\/[^"']*?-\d+[^"']*|\/[^"']*?-jobs-[^"']*?)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+
+  while ((m = linkRegex.exec(html)) !== null && jobs.length < 10) {
+    const rawHref = m[1];
+    const title = stripHtml(m[2]);
+    if (!title || title.length < 4 || title.length > 120) continue;
+    const url = rawHref.startsWith('http') ? rawHref : `https://www.rozee.pk${rawHref}`;
+    if (seen.has(url)) continue;
+    seen.add(url);
+
+    jobs.push({
+      id: `rozee-html-${jobs.length}`,
+      title,
+      company: 'See Rozee.pk listing',
+      location: defaultLoc || 'Pakistan',
+      workType: 'Onsite / Hybrid',
+      salary: 'See listing',
+      platform: 'Rozee.pk',
+      sourceMode: 'live-api',
+      applyUrl: url,
+      postedAt: 'Recent',
+      description: `${title} — live listing on Rozee.pk (${defaultLoc || 'Pakistan'}).`,
+      requiredSkills: extractSkillsFromText(title),
+    });
+  }
+  return jobs;
+}
+
 function buildSearchTerms(cv: GeneratedCV, query: string): string[] {
-  const words = `${query} ${cv.skills.slice(0, 4).join(' ')}`
+  const words = `${query} ${cv.skills.slice(0, 5).join(' ')}`
     .toLowerCase()
     .replace(/[^a-z0-9+#.\s-]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !['senior', 'junior', 'lead', 'staff', 'and', 'for', 'the', 'with'].includes(w));
+    .filter(
+      (w) =>
+        w.length >= 2 &&
+        !['senior', 'junior', 'lead', 'staff', 'and', 'for', 'the', 'with', 'in'].includes(w),
+    );
   return Array.from(new Set(words));
 }
 
@@ -94,23 +213,65 @@ async function queryPlatform(
   }
 
   const terms = buildSearchTerms(cv, query);
-  const shortQuery =
-    query
-      .replace(/senior|junior|lead|staff/gi, '')
-      .trim()
-      .split(/\s+/)
-      .slice(0, 3)
-      .join(' ') || cv.skills[0] || 'developer';
+  const cleanRole = query.replace(/\(.*?\)/g, '').trim() || cv.skills[0] || 'Manager';
+  const cleanLoc = location.replace(/\(.*?\)/g, '').split('/')[0].trim();
 
   try {
+    if (platform.id === 'rozee') {
+      const searchStr = `${cleanRole} ${cleanLoc}`.trim();
+      const url = `https://www.rozee.pk/job/jsearch/q/${encodeURIComponent(searchStr)}/`;
+      const res = await fetchWithTimeout(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      let jobs = parseJsonLdJobPostings(html, 'Rozee.pk', cleanLoc || 'Pakistan');
+      if (jobs.length === 0) {
+        jobs = parseRozeeHtmlLinks(html, cleanLoc || 'Pakistan');
+      }
+      return {
+        jobs: jobs.slice(0, 10).map((j) => ({
+          ...j,
+          applyUrl: j.applyUrl || url,
+        })),
+      };
+    }
+
+    if (platform.id === 'indeed_pk') {
+      const loc = cleanLoc || 'Lahore';
+      const url = `https://pk.indeed.com/jobs?q=${encodeURIComponent(cleanRole)}&l=${encodeURIComponent(loc)}`;
+      const res = await fetchWithTimeout(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      const jobs = parseJsonLdJobPostings(html, 'Indeed Pakistan', loc);
+      return {
+        jobs: jobs.slice(0, 10).map((j) => ({
+          ...j,
+          applyUrl: j.applyUrl || url,
+        })),
+      };
+    }
+
+    if (platform.id === 'mustakbil') {
+      const loc = cleanLoc || 'Lahore';
+      const url = `https://www.mustakbil.com/jobs/search?keywords=${encodeURIComponent(cleanRole)}&location=${encodeURIComponent(loc)}`;
+      const res = await fetchWithTimeout(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      const jobs = parseJsonLdJobPostings(html, 'Mustakbil.com', loc);
+      return {
+        jobs: jobs.slice(0, 10).map((j) => ({
+          ...j,
+          applyUrl: j.applyUrl || url,
+        })),
+      };
+    }
+
     if (platform.id === 'remotive') {
-      const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(shortQuery)}&limit=15`;
+      const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cleanRole)}&limit=15`;
       let res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       let data = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
       let list = data.jobs || [];
 
-      // If strict query had 0 hits, try primary skill keyword on Remotive
       if (list.length === 0 && cv.skills[0]) {
         res = await fetchWithTimeout(
           `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cv.skills[0])}&limit=15`,
@@ -246,7 +407,7 @@ async function queryPlatform(
 
     if (platform.id === 'jsearch') {
       const host = platform.secondaryKey.trim() || 'jsearch.p.rapidapi.com';
-      const q = `${shortQuery} ${location}`.trim();
+      const q = `${cleanRole} ${cleanLoc}`.trim();
       const url = `https://${host}/search?query=${encodeURIComponent(q)}&num_pages=1`;
       const res = await fetchWithTimeout(url, {
         headers: {
@@ -279,8 +440,8 @@ async function queryPlatform(
     }
 
     if (platform.id === 'serpapi') {
-      const loc = location || platform.region || 'United States';
-      const url = `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(shortQuery)}&location=${encodeURIComponent(loc)}&api_key=${encodeURIComponent(platform.apiKey.trim())}`;
+      const loc = cleanLoc || platform.region || 'Lahore, Pakistan';
+      const url = `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(cleanRole)}&location=${encodeURIComponent(loc)}&api_key=${encodeURIComponent(platform.apiKey.trim())}`;
       const res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { jobs_results?: Array<Record<string, unknown>> };
@@ -310,34 +471,40 @@ async function queryPlatform(
     }
 
     if (platform.id === 'serper') {
-      const q = `(site:linkedin.com/jobs/view OR site:boards.greenhouse.io OR site:jobs.lever.co OR site:indeed.com/viewjob) "${shortQuery}" ${location || ''}`.trim();
+      const q = `(site:rozee.pk OR site:pk.indeed.com OR site:indeed.com OR site:linkedin.com/jobs OR site:mustakbil.com OR site:boards.greenhouse.io OR site:jobs.lever.co) "${cleanRole}" ${cleanLoc || ''}`.trim();
       const res = await fetchWithTimeout('https://google.serper.dev/search', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-API-KEY': platform.apiKey.trim(),
         },
-        body: JSON.stringify({ q, num: 10 }),
+        body: JSON.stringify({ q, num: 12 }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { organic?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.organic || []).slice(0, 10).map((r, idx) => {
+      const jobs: RawJob[] = (data.organic || []).slice(0, 12).map((r, idx) => {
         const titleStr = String(r.title || 'Job Opening');
         const parts = titleStr.split(/\s[-|–]\s/);
         const link = String(r.link || '');
-        const sourceTag = link.includes('linkedin.com')
-          ? 'LinkedIn (Google)'
-          : link.includes('greenhouse.io')
-            ? 'Greenhouse (Google)'
-            : link.includes('lever.co')
-              ? 'Lever (Google)'
-              : 'Google Search';
+        const sourceTag = link.includes('rozee.pk')
+          ? 'Rozee.pk (Google)'
+          : link.includes('indeed.com')
+            ? 'Indeed (Google)'
+            : link.includes('linkedin.com')
+              ? 'LinkedIn (Google)'
+              : link.includes('mustakbil.com')
+                ? 'Mustakbil (Google)'
+                : link.includes('greenhouse.io')
+                  ? 'Greenhouse (Google)'
+                  : link.includes('lever.co')
+                    ? 'Lever (Google)'
+                    : 'Google Search';
         const snippet = stripHtml(r.snippet);
         return {
           id: `serper-${idx}`,
           title: parts[0] || titleStr,
           company: parts[1] || 'See job page',
-          location: location || 'See listing',
+          location: cleanLoc || 'See listing',
           workType: snippet.toLowerCase().includes('remote') ? 'Remote' : 'Hybrid / Onsite',
           salary: 'See listing',
           platform: sourceTag,
@@ -352,7 +519,7 @@ async function queryPlatform(
     }
 
     if (platform.id === 'tavily') {
-      const q = `hiring "${shortQuery}" ${cv.skills.slice(0, 3).join(' ')} job site:linkedin.com/jobs OR site:boards.greenhouse.io OR site:jobs.lever.co`;
+      const q = `hiring "${cleanRole}" ${cleanLoc || ''} jobs site:rozee.pk OR site:pk.indeed.com OR site:linkedin.com/jobs OR site:mustakbil.com`;
       const res = await fetchWithTimeout('https://api.tavily.com/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -369,14 +536,21 @@ async function queryPlatform(
         const parts = titleStr.split(/\s[-|–]\s/);
         const url = String(r.url || '');
         const content = stripHtml(r.content);
+        const src = url.includes('rozee.pk')
+          ? 'Rozee.pk (Tavily)'
+          : url.includes('indeed.com')
+            ? 'Indeed (Tavily)'
+            : url.includes('linkedin.com')
+              ? 'LinkedIn (Tavily)'
+              : 'Web Search (Tavily)';
         return {
           id: `tavily-${idx}`,
           title: parts[0] || titleStr,
           company: parts[1] || 'See job page',
-          location: location || 'See listing',
+          location: cleanLoc || 'See listing',
           workType: content.toLowerCase().includes('remote') ? 'Remote' : 'Hybrid / Onsite',
           salary: 'See listing',
-          platform: url.includes('linkedin.com') ? 'LinkedIn (Tavily)' : 'Web Search (Tavily)',
+          platform: src,
           sourceMode: 'web-search',
           applyUrl: url,
           postedAt: 'Recent',
@@ -392,7 +566,7 @@ async function queryPlatform(
       const appId = platform.secondaryKey.trim();
       const appKey = platform.apiKey.trim();
       if (!appId) return { jobs: [], error: 'Adzuna requires App ID in Secondary Key' };
-      const url = `https://api.adzuna.com/v1/api/jobs/${encodeURIComponent(country)}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=10&what=${encodeURIComponent(shortQuery)}`;
+      const url = `https://api.adzuna.com/v1/api/jobs/${encodeURIComponent(country)}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=10&what=${encodeURIComponent(cleanRole)}`;
       const res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
@@ -430,8 +604,8 @@ async function queryPlatform(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          keywords: shortQuery,
-          location: location || platform.region || '',
+          keywords: cleanRole,
+          location: cleanLoc || platform.region || '',
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -465,7 +639,7 @@ async function queryPlatform(
           ? `Bearer ${platform.apiKey.trim()}`
           : platform.apiKey.trim();
       const sep = platform.endpointUrl.includes('?') ? '&' : '?';
-      const url = `${platform.endpointUrl.trim()}${sep}q=${encodeURIComponent(shortQuery)}`;
+      const url = `${platform.endpointUrl.trim()}${sep}q=${encodeURIComponent(cleanRole)}`;
       const res = await fetchWithTimeout(url, {
         headers: platform.apiKey ? { [headerName]: headerVal } : {},
       });
@@ -550,20 +724,22 @@ function scoreJobAgainstCV(job: RawJob, cv: GeneratedCV, preferenceHint = ''): M
         !['and', 'the', 'for', 'with', 'senior', 'lead', 'staff', 'remote'].includes(w),
     );
   const titleMatches = titleWords.filter((w) => cvTextBlob.includes(w)).length;
-  const titleRatio = titleWords.length > 0 ? titleMatches / titleWords.length : 0.35;
+  const titleRatio = titleWords.length > 0 ? titleMatches / titleWords.length : 0.4;
 
-  const skillRatio = reqSkills.length > 0 ? matchedSkills.length / reqSkills.length : 0.45;
+  const skillRatio = reqSkills.length > 0 ? matchedSkills.length / reqSkills.length : 0.5;
 
-  let prefBonus = 4;
-  const prefLower = `${cv.location} ${preferenceHint}`.toLowerCase();
-  if (prefLower.includes('remote') && job.workType.toLowerCase().includes('remote')) {
+  let prefBonus = 6;
+  const locLower = `${cv.location} ${preferenceHint}`.toLowerCase();
+  if (locLower.includes('remote') && job.workType.toLowerCase().includes('remote')) {
     prefBonus = 10;
-  } else if (prefLower.includes('hybrid') && job.workType.toLowerCase().includes('hybrid')) {
-    prefBonus = 9;
+  } else if (
+    locLower.split(/[^a-z]+/).some((city) => city.length > 3 && job.location.toLowerCase().includes(city))
+  ) {
+    prefBonus = 10;
   }
 
-  const rawScore = Math.round(skillRatio * 58 + titleRatio * 32 + prefBonus);
-  const matchScore = Math.max(35, Math.min(98, rawScore));
+  const rawScore = Math.round(skillRatio * 55 + titleRatio * 35 + prefBonus);
+  const matchScore = Math.max(40, Math.min(98, rawScore));
 
   let fitTier: MatchedJob['fitTier'] = 'Good Fit';
   if (matchScore >= 85) fitTier = 'Top Pick';
@@ -577,7 +753,7 @@ function scoreJobAgainstCV(job: RawJob, cv: GeneratedCV, preferenceHint = ''): M
   const gapSummary =
     missingSkills.length > 0
       ? `; posting also mentions ${missingSkills.slice(0, 3).join(', ')}.`
-      : `; covers listed technical requirements.`;
+      : `; covers listed requirements.`;
 
   return {
     ...job,
@@ -604,7 +780,7 @@ export async function searchAndMatchJobs(params: {
     queryHint ||
     cv.headline ||
     cv.skills.slice(0, 3).join(' ') ||
-    'Software Engineer'
+    'Sales Manager'
   ).trim();
   const location = (locationHint || cv.location || '').trim();
 
@@ -629,7 +805,6 @@ export async function searchAndMatchJobs(params: {
     if (r.error) errors.push(r.error);
   });
 
-  // Deduplicate by title + company
   const uniqueMap = new Map<string, RawJob>();
   for (const job of rawJobs) {
     const key = `${job.title.toLowerCase()}::${job.company.toLowerCase()}`;
@@ -655,7 +830,7 @@ export async function searchAndMatchJobs(params: {
     notes:
       finalJobs.length > 0
         ? `Showing ${finalJobs.length} real online job postings fetched from live platforms.`
-        : 'No live job results were returned from the enabled platforms (check network connectivity or add API keys in Settings → Job Platform APIs).',
+        : 'Use the direct Rozee.pk, Indeed Pakistan, LinkedIn, Mustakbil, and Google Jobs links below, or run locally on your laptop to fetch live postings.',
   };
 
   return {

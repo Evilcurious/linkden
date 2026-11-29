@@ -49,6 +49,42 @@ export const DEFAULT_AI_PROVIDERS: AIProviderProfile[] = [
 
 export const DEFAULT_JOB_PLATFORMS: JobPlatformConfig[] = [
   {
+    id: 'rozee',
+    name: 'Rozee.pk (Pakistan Jobs)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://www.rozee.pk/job/jsearch/q',
+    region: 'Pakistan',
+    description:
+      'Live job search on Rozee.pk (Lahore, Karachi, Islamabad & nationwide Pakistan roles — no key needed).',
+  },
+  {
+    id: 'indeed_pk',
+    name: 'Indeed Pakistan (pk.indeed.com)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://pk.indeed.com/jobs',
+    region: 'Pakistan',
+    description:
+      'Searches Indeed Pakistan listings by role and city (Lahore, Karachi, Islamabad — no key needed).',
+  },
+  {
+    id: 'mustakbil',
+    name: 'Mustakbil.com (Pakistan Jobs)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://www.mustakbil.com/jobs/search',
+    region: 'Pakistan',
+    description:
+      'Searches Mustakbil.com Pakistan jobs across tech, sales, finance & management (no key needed).',
+  },
+  {
     id: 'jsearch',
     name: 'JSearch (LinkedIn, Indeed, Glassdoor)',
     enabled: false,

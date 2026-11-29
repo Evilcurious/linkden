@@ -25,6 +25,9 @@ export interface AISettings {
 }
 
 export type JobPlatformId =
+  | 'rozee'
+  | 'indeed_pk'
+  | 'mustakbil'
   | 'jsearch'
   | 'serpapi'
   | 'serper'
