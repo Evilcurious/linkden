@@ -11,13 +11,21 @@ import {
   ChatMessage,
   GeneratedCV,
   MatchedJob,
+  SearchScope,
 } from '../shared/types.js';
 import {
+  createNewChat,
+  deleteChat,
+  deriveChatTitle,
   getActiveAIProvider,
-  loadSession,
+  getActiveChat,
+  loadChatStore,
   loadSettings,
-  saveSession,
+  renameChat,
+  saveChatStore,
   saveSettings,
+  selectChat,
+  summarizeChats,
 } from './storage.js';
 import {
   detectUserIntent,
@@ -86,36 +94,98 @@ async function startServer() {
     }
   });
 
+  // Multi-chat endpoints
+  app.get('/api/chats', (_req, res) => {
+    const store = loadChatStore();
+    const activeChat = getActiveChat(store);
+    res.json({
+      activeChatId: activeChat.id,
+      activeChat,
+      chats: summarizeChats(store),
+    });
+  });
+
+  app.post('/api/chats', (req, res) => {
+    const { title } = (req.body || {}) as { title?: string };
+    const { store, chat } = createNewChat(title || 'New Job Search');
+    res.json({
+      activeChatId: chat.id,
+      activeChat: chat,
+      chats: summarizeChats(store),
+    });
+  });
+
+  app.post('/api/chats/:id/select', (req, res) => {
+    const result = selectChat(req.params.id);
+    if (!result) {
+      res.status(404).json({ error: 'Chat not found.' });
+      return;
+    }
+    res.json({
+      activeChatId: result.chat.id,
+      activeChat: result.chat,
+      chats: summarizeChats(result.store),
+    });
+  });
+
+  app.patch('/api/chats/:id', (req, res) => {
+    const { title } = (req.body || {}) as { title?: string };
+    if (!title || !title.trim()) {
+      res.status(400).json({ error: 'Title is required.' });
+      return;
+    }
+    const result = renameChat(req.params.id, title);
+    if (!result) {
+      res.status(404).json({ error: 'Chat not found.' });
+      return;
+    }
+    res.json({
+      activeChatId: result.store.activeChatId,
+      chat: result.chat,
+      chats: summarizeChats(result.store),
+    });
+  });
+
+  app.delete('/api/chats/:id', (req, res) => {
+    const result = deleteChat(req.params.id);
+    res.json({
+      activeChatId: result.activeChat.id,
+      activeChat: result.activeChat,
+      chats: summarizeChats(result.store),
+    });
+  });
+
+  // Legacy single-session compatibility routes
   app.get('/api/session', (_req, res) => {
-    res.json(loadSession());
+    const store = loadChatStore();
+    res.json(getActiveChat(store));
   });
 
   app.delete('/api/session', (_req, res) => {
-    const cleared = saveSession({
-      messages: [],
-      latestCV: null,
-      latestJobs: [],
-      bestJobId: null,
-      latestApplyKit: null,
-      latestSearchMeta: null,
-    });
-    res.json(cleared);
+    const store = loadChatStore();
+    const active = getActiveChat(store);
+    const result = deleteChat(active.id);
+    res.json(result.activeChat);
   });
 
   app.post('/api/chat', async (req, res) => {
     try {
       const {
+        chatId,
         message,
         activeCandidatePresetId,
         targetJobId,
         aiMode: requestedAiMode,
         aiProviderId,
+        searchScope = 'worldwide',
       } = req.body as {
+        chatId?: string;
         message: string;
         activeCandidatePresetId?: string | null;
         targetJobId?: string;
         aiMode?: AIMode;
         aiProviderId?: string;
+        searchScope?: SearchScope;
       };
 
       if (!message || !message.trim()) {
@@ -124,7 +194,9 @@ async function startServer() {
       }
 
       const settings = loadSettings();
-      const session = loadSession();
+      const store = loadChatStore();
+      const chat = getActiveChat(store, chatId);
+      store.activeChatId = chat.id;
 
       const presetId =
         activeCandidatePresetId !== undefined
@@ -150,18 +222,19 @@ async function startServer() {
       };
 
       const intent = detectUserIntent(message);
-      let cv: GeneratedCV | null = session.latestCV;
-      let jobs: MatchedJob[] = session.latestJobs;
-      let bestJobId: string | null = session.bestJobId;
-      let searchMeta = session.latestSearchMeta;
-      let applyKit = session.latestApplyKit;
+      let cv: GeneratedCV | null = chat.latestCV;
+      let jobs: MatchedJob[] = chat.latestJobs;
+      let bestJobId: string | null = chat.bestJobId;
+      let searchMeta = chat.latestSearchMeta;
+      let applyKit = chat.latestApplyKit;
+      let seenJobKeys = [...(chat.seenJobKeys || [])];
       let aiError: string | undefined;
 
       if (intent === 'cv_and_jobs' || intent === 'cv_only') {
         const cvResult = await generateCVFromInput({
           userText: message,
           preset: activePreset,
-          existingCV: session.latestCV,
+          existingCV: chat.latestCV,
           provider,
           aiMode,
         });
@@ -188,11 +261,16 @@ async function startServer() {
           aiMode,
           queryHint: cv.headline,
           locationHint: cv.location,
+          searchScope,
+          excludeJobKeys: seenJobKeys,
           skipExternalAI: Boolean(aiError),
         });
         jobs = searchResult.jobs;
         bestJobId = searchResult.bestJobId;
         searchMeta = searchResult.meta;
+        if (searchResult.newlyShownKeys.length > 0) {
+          seenJobKeys = Array.from(new Set([...seenJobKeys, ...searchResult.newlyShownKeys]));
+        }
       }
 
       if (intent === 'apply') {
@@ -226,11 +304,16 @@ async function startServer() {
             aiMode,
             queryHint: message,
             locationHint: cv.location,
+            searchScope,
+            excludeJobKeys: seenJobKeys,
             skipExternalAI: Boolean(aiError),
           });
           jobs = searchResult.jobs;
           bestJobId = searchResult.bestJobId;
           searchMeta = searchResult.meta;
+          if (searchResult.newlyShownKeys.length > 0) {
+            seenJobKeys = Array.from(new Set([...seenJobKeys, ...searchResult.newlyShownKeys]));
+          }
           chosenJob = jobs[0];
         }
 
@@ -259,6 +342,11 @@ async function startServer() {
           intent === 'cv_and_jobs' || intent === 'jobs_only'
             ? searchMeta?.platformErrors
             : undefined,
+        excludedDuplicatesCount:
+          intent === 'cv_and_jobs' || intent === 'jobs_only'
+            ? searchMeta?.excludedDuplicatesCount
+            : 0,
+        searchScope,
         provider,
         aiMode,
         aiError,
@@ -290,16 +378,26 @@ async function startServer() {
             : undefined,
       };
 
-      const nextSession = saveSession({
-        messages: [...session.messages, userMsg, assistantMsg],
-        latestCV: cv,
-        latestJobs: jobs,
-        bestJobId,
-        latestApplyKit: applyKit,
-        latestSearchMeta: searchMeta,
-      });
+      const isDefaultTitle =
+        chat.title === 'New Job Search' || chat.title === 'Saved Session';
+      chat.title = isDefaultTitle ? deriveChatTitle(message, cv) : chat.title;
+      chat.updatedAt = new Date().toISOString();
+      chat.messages = [...chat.messages, userMsg, assistantMsg];
+      chat.latestCV = cv;
+      chat.latestJobs = jobs;
+      chat.bestJobId = bestJobId;
+      chat.latestApplyKit = applyKit;
+      chat.latestSearchMeta = searchMeta;
+      chat.seenJobKeys = seenJobKeys;
 
-      res.json({ message: assistantMsg, session: nextSession });
+      saveChatStore(store);
+
+      res.json({
+        message: assistantMsg,
+        chat,
+        session: chat,
+        chats: summarizeChats(store),
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Chat processing error',
@@ -309,7 +407,8 @@ async function startServer() {
 
   app.post('/api/apply-kit', async (req, res) => {
     try {
-      const { jobId, job, activeCandidatePresetId, aiProviderId } = req.body as {
+      const { chatId, jobId, job, activeCandidatePresetId, aiProviderId } = req.body as {
+        chatId?: string;
         jobId?: string;
         job?: MatchedJob;
         activeCandidatePresetId?: string | null;
@@ -317,7 +416,8 @@ async function startServer() {
       };
 
       const settings = loadSettings();
-      const session = loadSession();
+      const store = loadChatStore();
+      const chat = getActiveChat(store, chatId);
 
       const presetId =
         activeCandidatePresetId !== undefined
@@ -331,7 +431,7 @@ async function startServer() {
           ? settings.aiProviders.find((p) => p.id === aiProviderId)
           : undefined) || getActiveAIProvider(settings);
 
-      let cv = session.latestCV;
+      let cv = chat.latestCV;
       if (!cv) {
         const cvRes = await generateCVFromInput({
           userText: '',
@@ -345,11 +445,11 @@ async function startServer() {
 
       const targetJob =
         job ||
-        session.latestJobs.find((j) => j.id === jobId) ||
-        session.latestJobs[0];
+        chat.latestJobs.find((j) => j.id === jobId) ||
+        chat.latestJobs[0];
 
       if (!targetJob) {
-        res.status(404).json({ error: 'Job not found in current session.' });
+        res.status(404).json({ error: 'Job not found in current chat.' });
         return;
       }
 
@@ -375,14 +475,18 @@ async function startServer() {
         applyKit,
       };
 
-      const nextSession = saveSession({
-        ...session,
-        latestCV: cv,
-        latestApplyKit: applyKit,
-        messages: [...session.messages, userMsg, assistantMsg],
-      });
+      chat.latestCV = cv;
+      chat.latestApplyKit = applyKit;
+      chat.messages = [...chat.messages, userMsg, assistantMsg];
+      chat.updatedAt = new Date().toISOString();
+      saveChatStore(store);
 
-      res.json({ applyKit, session: nextSession });
+      res.json({
+        applyKit,
+        chat,
+        session: chat,
+        chats: summarizeChats(store),
+      });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to build Apply Kit',
@@ -393,12 +497,14 @@ async function startServer() {
   app.get('/api/export/:format', async (req, res) => {
     try {
       const format = req.params.format.toLowerCase();
-      const session = loadSession();
+      const chatId = typeof req.query.chatId === 'string' ? req.query.chatId : undefined;
+      const store = loadChatStore();
+      const chat = getActiveChat(store, chatId);
       const bundle = {
-        cv: session.latestCV,
-        jobs: session.latestJobs,
-        applyKit: session.latestApplyKit,
-        meta: session.latestSearchMeta,
+        cv: chat.latestCV,
+        jobs: chat.latestJobs,
+        applyKit: chat.latestApplyKit,
+        meta: chat.latestSearchMeta,
       };
 
       const slug = (bundle.cv?.fullName || 'linkden-career')

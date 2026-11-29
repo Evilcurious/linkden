@@ -4,6 +4,8 @@ export type { AIProviderType };
 
 export type AIMode = 'standard' | 'ai-research' | 'ats-coach';
 
+export type SearchScope = 'worldwide' | 'local';
+
 export interface AIProviderProfile {
   id: string;
   name: string;
@@ -38,6 +40,8 @@ export type JobPlatformId =
   | 'arbeitnow'
   | 'remoteok'
   | 'themuse'
+  | 'himalayas'
+  | 'jobicy'
   | 'custom';
 
 export interface JobPlatformConfig {
@@ -179,6 +183,8 @@ export interface SearchMeta {
   platformsQueried: string[];
   liveResultsCount: number;
   webSearchCount: number;
+  excludedDuplicatesCount?: number;
+  searchScope?: SearchScope;
   aiModeUsed: AIMode;
   providerUsed: string;
   platformErrors?: string[];
@@ -199,3 +205,29 @@ export interface ChatMessage {
   applyKit?: ApplyKit;
   searchMeta?: SearchMeta;
 }
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+  latestCV: GeneratedCV | null;
+  latestJobs: MatchedJob[];
+  bestJobId: string | null;
+  latestApplyKit: ApplyKit | null;
+  latestSearchMeta: SearchMeta | null;
+  seenJobKeys: string[];
+}
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  jobsShownCount: number;
+  hasCV: boolean;
+  headline?: string;
+}
+

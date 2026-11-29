@@ -199,6 +199,28 @@ export const DEFAULT_JOB_PLATFORMS: JobPlatformConfig[] = [
     description: 'Real public company career postings from The Muse (no key required).',
   },
   {
+    id: 'himalayas',
+    name: 'Himalayas (Worldwide Remote Jobs)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://himalayas.app/jobs/api',
+    region: 'Worldwide',
+    description: 'Worldwide remote roles across engineering, sales, marketing, product & ops (no key needed).',
+  },
+  {
+    id: 'jobicy',
+    name: 'Jobicy (Global Remote Feed)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://jobicy.com/api/v2/remote-jobs',
+    region: 'Worldwide',
+    description: 'Global remote positions across all countries and industries (no key needed).',
+  },
+  {
     id: 'custom',
     name: 'Custom Job Search API',
     enabled: false,
@@ -317,13 +339,20 @@ My CV Details:
   },
   {
     id: 'find-jobs-only',
-    label: 'Find Best Jobs',
-    badge: 'Live Search',
-    description: 'Search real online job platforms for roles matching your details or CV.',
-    promptTemplate: `Search all enabled real job platforms and Google/LinkedIn job feeds for the best suited jobs for my profile below. Rank them by match score, explain which job fits me best and why, and make them downloadable in Excel, JSON, and Word formats.
+    label: 'Find Worldwide Jobs',
+    badge: 'All Countries',
+    description: 'Search all platforms worldwide (all countries + local boards) for fresh non-repeated jobs.',
+    promptTemplate: `Search all enabled platforms worldwide across all countries for fresh, non-repeated jobs best suited for my profile below. Rank them by match score, explain which job fits me best and why, and make them downloadable in Excel, JSON, and Word formats.
 
 Candidate Summary / Role & Skills:
 `,
+  },
+  {
+    id: 'more-unique-jobs',
+    label: 'More Unique Jobs',
+    badge: 'No Repeats',
+    description: 'Fetch a brand new batch of matching jobs without repeating any previously shown job.',
+    promptTemplate: `Find more unique, non-repeated worldwide jobs for my current CV across all enabled platforms and countries, excluding everything already shown in this chat.`,
   },
   {
     id: 'create-cv',

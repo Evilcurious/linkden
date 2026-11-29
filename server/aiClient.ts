@@ -9,6 +9,7 @@ import {
   DirectBoardLink,
   GeneratedCV,
   MatchedJob,
+  SearchScope,
 } from '../shared/types.js';
 
 const CURATED_FALLBACK_MODELS: Record<AIProviderType, string[]> = {
@@ -576,15 +577,33 @@ Return ONLY valid JSON with no markdown commentary.`;
   };
 }
 
-export function buildDirectBoardLinks(cv: GeneratedCV, queryHint?: string): DirectBoardLink[] {
+export function buildDirectBoardLinks(
+  cv: GeneratedCV,
+  queryHint?: string,
+  searchScope: SearchScope = 'worldwide',
+): DirectBoardLink[] {
   const role = (queryHint || cv.headline || cv.skills.slice(0, 2).join(' ') || 'Sales Manager').trim();
-  const rawLoc = (cv.location || 'Lahore').trim();
-  const cleanLoc = rawLoc.replace(/\(.*?\)/g, '').split('/')[0].trim() || 'Lahore';
+  const rawLoc = (cv.location || 'Worldwide').trim();
+  const cleanLoc = rawLoc.replace(/\(.*?\)/g, '').split('/')[0].trim() || 'Worldwide';
   const primarySkill = cv.skills[0] || '';
-  const q = `${role} ${primarySkill}`.trim();
   const rozeeQuery = `${role} ${cleanLoc}`.trim();
 
-  return [
+  const links: DirectBoardLink[] = [
+    {
+      label: `LinkedIn Worldwide: ${role}`,
+      platform: 'LinkedIn Global',
+      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=Worldwide`,
+    },
+    {
+      label: `Google Jobs Worldwide: ${role}`,
+      platform: 'Google Jobs',
+      url: `https://www.google.com/search?q=${encodeURIComponent(`${role} jobs worldwide remote`)}&ibp=htl;jobs`,
+    },
+    {
+      label: `Indeed Global: ${role}`,
+      platform: 'Indeed Global',
+      url: `https://www.indeed.com/jobs?q=${encodeURIComponent(role)}`,
+    },
     {
       label: `Rozee.pk: ${role} (${cleanLoc})`,
       platform: 'Rozee.pk',
@@ -596,42 +615,40 @@ export function buildDirectBoardLinks(cv: GeneratedCV, queryHint?: string): Dire
       url: `https://pk.indeed.com/jobs?q=${encodeURIComponent(role)}&l=${encodeURIComponent(cleanLoc)}`,
     },
     {
-      label: `LinkedIn Jobs: ${role} (${cleanLoc})`,
-      platform: 'LinkedIn',
-      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(cleanLoc)}`,
-    },
-    {
       label: `Mustakbil.com: ${role}`,
       platform: 'Mustakbil',
       url: `https://www.mustakbil.com/jobs/search?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(cleanLoc)}`,
     },
     {
-      label: `Google Jobs: ${role}`,
-      platform: 'Google',
-      url: `https://www.google.com/search?q=${encodeURIComponent(`${role} jobs in ${cleanLoc}`)}&ibp=htl;jobs`,
+      label: `LinkedIn Local (${cleanLoc})`,
+      platform: 'LinkedIn Local',
+      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(cleanLoc)}`,
     },
     {
-      label: `Google Multi-Site (Rozee + Indeed + LinkedIn)`,
-      platform: 'Google Search',
-      url: `https://www.google.com/search?q=${encodeURIComponent(`(site:rozee.pk OR site:pk.indeed.com OR site:linkedin.com/jobs) "${role}" "${cleanLoc}" ${primarySkill ? `"${primarySkill}"` : ''}`.trim())}`,
+      label: `Google All-Boards (${searchScope === 'worldwide' ? 'Worldwide' : cleanLoc})`,
+      platform: 'Google Multi-Site',
+      url: `https://www.google.com/search?q=${encodeURIComponent(`(site:linkedin.com/jobs OR site:indeed.com OR site:rozee.pk OR site:boards.greenhouse.io OR site:jobs.lever.co) "${role}" ${searchScope === 'worldwide' ? '' : `"${cleanLoc}"`} ${primarySkill ? `"${primarySkill}"` : ''}`.trim())}`,
     },
   ];
+
+  return links;
 }
 
 export async function buildJobResearchBrief(params: {
   cv: GeneratedCV;
   provider: AIProviderProfile;
   queryHint?: string;
+  searchScope?: SearchScope;
   skipExternalAI?: boolean;
 }): Promise<AIResearchBrief> {
-  const { cv, provider, queryHint, skipExternalAI } = params;
+  const { cv, provider, queryHint, searchScope = 'worldwide', skipExternalAI } = params;
   const topSkills = cv.skills.slice(0, 6);
   const role = queryHint || cv.headline || 'Sales Manager';
-  const cleanLoc = (cv.location || 'Lahore').replace(/\(.*?\)/g, '').split('/')[0].trim() || 'Lahore';
-  const directBoardLinks = buildDirectBoardLinks(cv, role);
+  const cleanLoc = (cv.location || 'Worldwide').replace(/\(.*?\)/g, '').split('/')[0].trim() || 'Worldwide';
+  const directBoardLinks = buildDirectBoardLinks(cv, role, searchScope);
 
   if (!skipExternalAI && provider.providerType !== 'smart-builtin') {
-    const systemPrompt = `You are a Job Market Researcher. Do NOT invent fake job URLs. Give target companies hiring for this role in the candidate's region, exact Boolean search queries for Rozee.pk, Indeed Pakistan, LinkedIn, and Google Jobs, salary range, and strategy.
+    const systemPrompt = `You are a Global Job Market Researcher. Do NOT invent fake job URLs. Give target global & regional companies hiring for this role, exact Boolean search queries across Worldwide LinkedIn, Indeed, Rozee.pk, Greenhouse/Lever, salary range, and strategy.
 Return ONLY valid JSON:
 {
   "targetCompanies": ["string"],
@@ -640,7 +657,7 @@ Return ONLY valid JSON:
   "strategyTip": "string"
 }`;
 
-    const userPrompt = `Candidate CV:\nHeadline: ${cv.headline}\nLocation: ${cv.location}\nSkills: ${cv.skills.join(', ')}\nSummary: ${cv.summary}\nQuery Hint: ${role}`;
+    const userPrompt = `Candidate CV:\nHeadline: ${cv.headline}\nLocation: ${cv.location}\nSearch Scope: ${searchScope}\nSkills: ${cv.skills.join(', ')}\nSummary: ${cv.summary}\nQuery Hint: ${role}`;
     const llmRes = await callLLM(provider, systemPrompt, userPrompt);
     const parsed = tryParseJson<{
       targetCompanies?: string[];
@@ -654,7 +671,7 @@ Return ONLY valid JSON:
         targetCompanies: parsed.targetCompanies,
         booleanSearchQueries: parsed.booleanSearchQueries,
         directBoardLinks,
-        marketSalaryRange: parsed.marketSalaryRange || 'Varies by region & seniority',
+        marketSalaryRange: parsed.marketSalaryRange || 'Varies by country & seniority',
         strategyTip: parsed.strategyTip || 'Tailor your headline and top 3 skills to each posting.',
       };
     }
@@ -662,24 +679,22 @@ Return ONLY valid JSON:
 
   const primarySkill = topSkills[0] || 'Core Domain';
   const secondarySkill = topSkills[1] || 'Leadership';
-  const isRemote = cv.location.toLowerCase().includes('remote');
 
   return {
     targetCompanies: [
-      'Regional & Multinational Enterprises',
-      'Fast-Growing SaaS & Tech Companies',
-      'FMCG & Retail Leaders',
-      'Telecom & FinTech Employers',
-      'Top Hiring Teams on Rozee.pk / LinkedIn',
+      'Global Remote-First Tech & SaaS Leaders',
+      'Multinational Enterprises (US / UK / EU / UAE / APAC)',
+      'Fast-Growing Regional Companies (Rozee.pk / LinkedIn)',
+      'Direct ATS Career Portals (Greenhouse & Lever)',
     ],
     booleanSearchQueries: [
-      `(site:rozee.pk OR site:pk.indeed.com) "${role}" "${cleanLoc}"`,
-      `site:linkedin.com/jobs "${role}" (${topSkills.slice(0, 3).map((s) => `"${s}"`).join(' OR ')}) "${isRemote ? 'Remote' : cleanLoc}"`,
+      `(site:linkedin.com/jobs OR site:indeed.com OR site:rozee.pk) "${role}" (${topSkills.slice(0, 3).map((s) => `"${s}"`).join(' OR ')})`,
       `site:boards.greenhouse.io OR site:jobs.lever.co "${role}" "${primarySkill}"`,
+      `site:pk.indeed.com OR site:uk.indeed.com OR site:indeed.com "${role}" "${secondarySkill}"`,
     ],
     directBoardLinks,
-    marketSalaryRange: 'Check live Rozee.pk, Indeed & LinkedIn listings for exact local bands',
-    strategyTip: `Lead your applications with "${primarySkill}" and "${secondarySkill}" measurable achievements; use the Rozee.pk, Indeed Pakistan, LinkedIn, and Google links above to open live filtered searches immediately.`,
+    marketSalaryRange: 'Varies by country (Global Remote USD vs Regional Market Bands)',
+    strategyTip: `Lead applications with measurable achievements in "${primarySkill}" and "${secondarySkill}". All platforms worldwide are searched and previously shown jobs are automatically excluded so you never see duplicates.`,
   };
 }
 
@@ -815,6 +830,8 @@ export async function generateChatNarrative(params: {
   applyKit?: ApplyKit | null;
   researchBrief?: AIResearchBrief;
   platformErrors?: string[];
+  excludedDuplicatesCount?: number;
+  searchScope?: SearchScope;
   provider: AIProviderProfile;
   aiMode: AIMode;
   aiError?: string;
@@ -827,6 +844,8 @@ export async function generateChatNarrative(params: {
     applyKit,
     researchBrief,
     platformErrors,
+    excludedDuplicatesCount = 0,
+    searchScope = 'worldwide',
     provider,
     aiMode,
     aiError,
@@ -835,14 +854,18 @@ export async function generateChatNarrative(params: {
   const fallbackNote = aiError
     ? `\n\n> **AI Provider Notice (${aiError}):** Used Local Smart Engine fallback.`
     : '';
+  const dedupeNote =
+    excludedDuplicatesCount > 0
+      ? ` *(Skipped ${excludedDuplicatesCount} previously shown job${excludedDuplicatesCount === 1 ? '' : 's'} so nothing repeats.)*`
+      : '';
 
   if (intent === 'general') {
     const modePrompt =
       aiMode === 'ai-research'
-        ? 'You are in AI Job Research Mode—give actionable job market insights, company targets, and search strategies.'
+        ? 'You are in AI Job Research Mode—give actionable worldwide job market insights, company targets, and search strategies.'
         : aiMode === 'ats-coach'
           ? 'You are in Strict ATS Coach Mode—focus on resume keywords, measurable bullets, and recruiter screening.'
-          : 'You are LinkDen Career Studio AI, a helpful career coach, CV architect, and job search assistant.';
+          : 'You are LinkDen Career Studio AI, a helpful career coach, CV architect, and global job search assistant.';
 
     const llmRes = await callLLM(
       provider,
@@ -855,7 +878,7 @@ export async function generateChatNarrative(params: {
       ? `\n\n> **AI Provider Notice (${llmRes.error}):** Check your API key / Base URL / Model in Settings.`
       : '';
 
-    return `I'm ready to help! (Active AI: **${provider.name}** · Mode: **${aiMode}**)\n- Click **Jobs** below the chat to auto-fill the CV + Live Job Search prompt.\n- Real online job feeds (Remotive, Arbeitnow, RemoteOK, The Muse) plus any API keys you add (JSearch LinkedIn/Indeed, SerpAPI Google Jobs, Serper, Tavily, Adzuna, Jooble) will be queried for **100% real open positions**.\n- Click **"I Want to Apply"** on any job card to get copy-paste answers for the application page.${errNotice}`;
+    return `I'm ready to help! (Active AI: **${provider.name}** · Mode: **${aiMode}** · Scope: **${searchScope === 'worldwide' ? 'Worldwide (All Countries)' : 'Candidate Location'}**)\n- Click **Jobs** or **Find Worldwide Jobs** below to auto-fill a complete CV + Global Job Search prompt.\n- Every search queries all enabled platforms worldwide (**Rozee.pk, Indeed, LinkedIn, Mustakbil, Remotive, Arbeitnow, RemoteOK, The Muse, Himalayas, Jobicy**, plus **JSearch, SerpAPI, Serper, Tavily, Adzuna, Jooble**) and **never repeats jobs** already shown in this chat.\n- Click **"I Want to Apply"** on any job card to get copy-paste answers for the application page.${errNotice}`;
   }
 
   if (intent === 'apply' && applyKit) {
@@ -863,7 +886,7 @@ export async function generateChatNarrative(params: {
   }
 
   if (intent === 'cv_only' && cv) {
-    return `I've built an ATS-optimized CV for **${cv.fullName}** (**${cv.headline}**) using **${provider.name}**, highlighting **${cv.skills.slice(0, 6).join(', ')}**.\n\nDownload it anytime as **Word (.docx)**, **Excel (.xlsx)**, or **JSON (.json)**, or click **Find Best Jobs** to search real online job platforms!${fallbackNote}`;
+    return `I've built an ATS-optimized CV for **${cv.fullName}** (**${cv.headline}**) using **${provider.name}**, highlighting **${cv.skills.slice(0, 6).join(', ')}**.\n\nDownload it anytime as **Word (.docx)**, **Excel (.xlsx)**, or **JSON (.json)**, or click **Find Worldwide Jobs** to search all platforms across all countries!${fallbackNote}`;
   }
 
   if (intent === 'cv_and_jobs' || intent === 'jobs_only') {
@@ -871,10 +894,10 @@ export async function generateChatNarrative(params: {
       const top = jobs[0];
       const runnerUp = jobs[1];
       const researchNote = researchBrief
-        ? `\n### AI Job Research & Direct Links\n- **Target Companies:** ${researchBrief.targetCompanies.join(', ')}\n- **Strategy Tip:** ${researchBrief.strategyTip}`
+        ? `\n### Global Job Research & Direct Links\n- **Target Employers:** ${researchBrief.targetCompanies.join(', ')}\n- **Strategy Tip:** ${researchBrief.strategyTip}`
         : '';
 
-      return `### Best Suited Real Job Recommendation\n**Top Pick:** **${top.title}** at **${top.company}** (**${top.matchScore}% Match — ${top.fitTier}** · via **${top.platform}**)\n- **Why it suits you best:** ${top.matchReason}\n- **Matched Skills:** ${top.matchedSkills.join(', ') || 'Role & domain alignment'}\n${runnerUp ? `\n**Runner-up:** **${runnerUp.title}** at **${runnerUp.company}** (${runnerUp.matchScore}% Match · via ${runnerUp.platform})\n` : ''}${researchNote}\n\nFound **${jobs.length} real live job postings** for **${cv?.fullName || 'your profile'}**. Export to **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)** below, or click **"I Want to Apply"** on any job!${fallbackNote}`;
+      return `### Best Suited Job Recommendation (${searchScope === 'worldwide' ? 'Worldwide · All Countries' : 'Targeted Location'})\n**Top Pick:** **${top.title}** at **${top.company}** (**${top.matchScore}% Match — ${top.fitTier}** · via **${top.platform}** · ${top.location})\n- **Why it suits you best:** ${top.matchReason}\n- **Matched Skills:** ${top.matchedSkills.join(', ') || 'Role & domain alignment'}\n${runnerUp ? `\n**Runner-up:** **${runnerUp.title}** at **${runnerUp.company}** (${runnerUp.matchScore}% Match · ${runnerUp.location} · via ${runnerUp.platform})\n` : ''}${researchNote}\n\nFound **${jobs.length} fresh, non-repeated jobs** for **${cv?.fullName || 'your profile'}**.${dedupeNote} Export to **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)** below, or click **"More Unique Jobs"** for another batch!${fallbackNote}`;
     }
 
     const errList =
@@ -882,7 +905,7 @@ export async function generateChatNarrative(params: {
         ? `\n\n**Platform Connection Details:**\n${platformErrors.map((e) => `- ${e}`).join('\n')}`
         : '';
 
-    return `I generated the ATS CV for **${cv?.fullName || 'your profile'}** (**${cv?.headline || ''}**), and queried all enabled real job platforms—**no fake data is shown**.\n\nLive external job platforms could not be reached from this environment (or returned 0 matches for the current query). Use the **Direct LinkedIn / Google Jobs / Indeed / Greenhouse** links in the Job Research card below, or run the app locally on your laptop / add **JSearch (LinkedIn/Indeed)**, **SerpAPI (Google Jobs)**, **Serper**, or **Tavily** API keys in **Settings → Job Platform APIs**.${errList}${fallbackNote}`;
+    return `I prepared the ATS CV for **${cv?.fullName || 'your profile'}** (**${cv?.headline || ''}**), and queried all enabled platforms worldwide—**no fake data is shown**.${dedupeNote}\n\nLive external job sites could not be reached from this environment (or all matches were already shown in this chat). Use the **Direct Worldwide & Local Board Links** below (LinkedIn Worldwide, Google Jobs Worldwide, Indeed Global, Rozee.pk, Indeed Pakistan, Mustakbil) or run locally on your laptop.${errList}${fallbackNote}`;
   }
 
   return `Done! Check the cards below.${fallbackNote}`;

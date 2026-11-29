@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -5,6 +6,8 @@ import {
   AppSettings,
   ApplyKit,
   ChatMessage,
+  ChatSummary,
+  ChatThread,
   GeneratedCV,
   MatchedJob,
   SearchMeta,
@@ -15,23 +18,27 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'user-config.json');
 const SESSION_FILE = path.join(DATA_DIR, 'workspace-session.json');
 
-export interface WorkspaceSession {
-  messages: ChatMessage[];
-  latestCV: GeneratedCV | null;
-  latestJobs: MatchedJob[];
-  bestJobId: string | null;
-  latestApplyKit: ApplyKit | null;
-  latestSearchMeta: SearchMeta | null;
+export interface MultiChatStore {
+  activeChatId: string;
+  chats: ChatThread[];
 }
 
-const DEFAULT_SESSION: WorkspaceSession = {
-  messages: [],
-  latestCV: null,
-  latestJobs: [],
-  bestJobId: null,
-  latestApplyKit: null,
-  latestSearchMeta: null,
-};
+function makeEmptyChat(title = 'New Job Search'): ChatThread {
+  const now = new Date().toISOString();
+  return {
+    id: `chat-${crypto.randomUUID().slice(0, 8)}`,
+    title,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+    latestCV: null,
+    latestJobs: [],
+    bestJobId: null,
+    latestApplyKit: null,
+    latestSearchMeta: null,
+    seenJobKeys: [],
+  };
+}
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -69,9 +76,7 @@ export function loadSettings(): AppSettings {
     const raw = fs.readFileSync(CONFIG_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
 
-    const savedPlatformMap = new Map(
-      (parsed.jobPlatforms || []).map((p) => [p.id, p]),
-    );
+    const savedPlatformMap = new Map((parsed.jobPlatforms || []).map((p) => [p.id, p]));
     const mergedPlatforms = DEFAULT_SETTINGS.jobPlatforms.map((def) => {
       const saved = savedPlatformMap.get(def.id);
       return saved ? { ...def, ...saved } : def;
@@ -119,29 +124,163 @@ export function saveSettings(settings: AppSettings): AppSettings {
   return synced;
 }
 
-export function loadSession(): WorkspaceSession {
+export function loadChatStore(): MultiChatStore {
   ensureDataDir();
   if (!fs.existsSync(SESSION_FILE)) {
-    return structuredClone(DEFAULT_SESSION);
+    const initial = makeEmptyChat();
+    const store: MultiChatStore = { activeChatId: initial.id, chats: [initial] };
+    saveChatStore(store);
+    return store;
   }
   try {
     const raw = fs.readFileSync(SESSION_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<WorkspaceSession>;
-    return {
-      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-      latestCV: parsed.latestCV ?? null,
-      latestJobs: Array.isArray(parsed.latestJobs) ? parsed.latestJobs : [],
-      bestJobId: parsed.bestJobId ?? null,
-      latestApplyKit: parsed.latestApplyKit ?? null,
-      latestSearchMeta: parsed.latestSearchMeta ?? null,
+    const parsed = JSON.parse(raw) as Partial<MultiChatStore> & {
+      messages?: ChatMessage[];
+      latestCV?: GeneratedCV | null;
+      latestJobs?: MatchedJob[];
+      bestJobId?: string | null;
+      latestApplyKit?: ApplyKit | null;
+      latestSearchMeta?: SearchMeta | null;
     };
+
+    // Multi-chat format
+    if (Array.isArray(parsed.chats) && parsed.chats.length > 0) {
+      const chats: ChatThread[] = parsed.chats.map((c) => ({
+        id: c.id || `chat-${crypto.randomUUID().slice(0, 8)}`,
+        title: c.title || 'New Job Search',
+        createdAt: c.createdAt || new Date().toISOString(),
+        updatedAt: c.updatedAt || c.createdAt || new Date().toISOString(),
+        messages: Array.isArray(c.messages) ? c.messages : [],
+        latestCV: c.latestCV ?? null,
+        latestJobs: Array.isArray(c.latestJobs) ? c.latestJobs : [],
+        bestJobId: c.bestJobId ?? null,
+        latestApplyKit: c.latestApplyKit ?? null,
+        latestSearchMeta: c.latestSearchMeta ?? null,
+        seenJobKeys: Array.isArray(c.seenJobKeys) ? c.seenJobKeys : [],
+      }));
+      const activeChatId =
+        parsed.activeChatId && chats.some((c) => c.id === parsed.activeChatId)
+          ? parsed.activeChatId
+          : chats[0].id;
+      return { activeChatId, chats };
+    }
+
+    // Migrate legacy single-session format seamlessly
+    const migrated = makeEmptyChat(
+      parsed.latestCV?.headline
+        ? `${parsed.latestCV.fullName || 'CV'} — ${parsed.latestCV.headline}`
+        : 'Saved Session',
+    );
+    migrated.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+    migrated.latestCV = parsed.latestCV ?? null;
+    migrated.latestJobs = Array.isArray(parsed.latestJobs) ? parsed.latestJobs : [];
+    migrated.bestJobId = parsed.bestJobId ?? null;
+    migrated.latestApplyKit = parsed.latestApplyKit ?? null;
+    migrated.latestSearchMeta = parsed.latestSearchMeta ?? null;
+
+    const store: MultiChatStore = { activeChatId: migrated.id, chats: [migrated] };
+    saveChatStore(store);
+    return store;
   } catch {
-    return structuredClone(DEFAULT_SESSION);
+    const initial = makeEmptyChat();
+    return { activeChatId: initial.id, chats: [initial] };
   }
 }
 
-export function saveSession(session: WorkspaceSession): WorkspaceSession {
+export function saveChatStore(store: MultiChatStore): MultiChatStore {
   ensureDataDir();
-  fs.writeFileSync(SESSION_FILE, JSON.stringify(session, null, 2), 'utf-8');
-  return session;
+  fs.writeFileSync(SESSION_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  return store;
+}
+
+export function getActiveChat(store: MultiChatStore, chatId?: string): ChatThread {
+  if (chatId) {
+    const byId = store.chats.find((c) => c.id === chatId);
+    if (byId) return byId;
+  }
+  return store.chats.find((c) => c.id === store.activeChatId) || store.chats[0];
+}
+
+export function createNewChat(title = 'New Job Search'): {
+  store: MultiChatStore;
+  chat: ChatThread;
+} {
+  const store = loadChatStore();
+  const chat = makeEmptyChat(title);
+  store.chats.unshift(chat);
+  store.activeChatId = chat.id;
+  saveChatStore(store);
+  return { store, chat };
+}
+
+export function selectChat(chatId: string): {
+  store: MultiChatStore;
+  chat: ChatThread;
+} | null {
+  const store = loadChatStore();
+  const chat = store.chats.find((c) => c.id === chatId);
+  if (!chat) return null;
+  store.activeChatId = chat.id;
+  saveChatStore(store);
+  return { store, chat };
+}
+
+export function renameChat(chatId: string, title: string): {
+  store: MultiChatStore;
+  chat: ChatThread;
+} | null {
+  const store = loadChatStore();
+  const chat = store.chats.find((c) => c.id === chatId);
+  if (!chat) return null;
+  chat.title = title.trim().slice(0, 80) || chat.title;
+  chat.updatedAt = new Date().toISOString();
+  saveChatStore(store);
+  return { store, chat };
+}
+
+export function deleteChat(chatId: string): {
+  store: MultiChatStore;
+  activeChat: ChatThread;
+} {
+  const store = loadChatStore();
+  store.chats = store.chats.filter((c) => c.id !== chatId);
+  if (store.chats.length === 0) {
+    const fresh = makeEmptyChat();
+    store.chats = [fresh];
+    store.activeChatId = fresh.id;
+  } else if (!store.chats.some((c) => c.id === store.activeChatId)) {
+    store.activeChatId = store.chats[0].id;
+  }
+  saveChatStore(store);
+  return { store, activeChat: getActiveChat(store) };
+}
+
+export function summarizeChats(store: MultiChatStore): ChatSummary[] {
+  return [...store.chats]
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      messageCount: c.messages.length,
+      jobsShownCount: c.seenJobKeys.length,
+      hasCV: Boolean(c.latestCV),
+      headline: c.latestCV?.headline,
+    }));
+}
+
+export function deriveChatTitle(message: string, cv?: GeneratedCV | null): string {
+  if (cv?.headline && cv?.fullName && cv.fullName !== 'Candidate Profile') {
+    return `${cv.fullName} · ${cv.headline}`.slice(0, 60);
+  }
+  if (cv?.headline) {
+    return cv.headline.slice(0, 60);
+  }
+  const firstLine = message
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.length > 0 && !l.startsWith('-'));
+  if (!firstLine) return 'Job Search Chat';
+  return firstLine.length > 52 ? `${firstLine.slice(0, 52)}...` : firstLine;
 }

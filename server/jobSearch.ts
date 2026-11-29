@@ -6,6 +6,7 @@ import {
   JobPlatformConfig,
   MatchedJob,
   SearchMeta,
+  SearchScope,
 } from '../shared/types.js';
 import { buildJobResearchBrief } from './aiClient.js';
 
@@ -22,6 +23,37 @@ interface RawJob {
   postedAt: string;
   description: string;
   requiredSkills: string[];
+}
+
+export function normalizeUrlKey(url: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const keepParams = new URLSearchParams();
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (!k.toLowerCase().startsWith('utm_') && k.toLowerCase() !== 'ref') {
+        keepParams.append(k, v);
+      }
+    }
+    const qs = keepParams.toString();
+    return `${parsed.hostname.toLowerCase()}${parsed.pathname.replace(/\/+$/, '').toLowerCase()}${qs ? `?${qs}` : ''}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+export function getJobDedupeKeys(job: {
+  title: string;
+  company: string;
+  applyUrl?: string;
+}): string[] {
+  const normTitle = job.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const normCompany = job.company.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const keys = [`tc::${normTitle}::${normCompany}`];
+  const urlKey = normalizeUrlKey(job.applyUrl || '');
+  if (urlKey) keys.push(`url::${urlKey}`);
+  return keys;
 }
 
 async function fetchWithTimeout(
@@ -119,11 +151,12 @@ function parseJsonLdJobPostings(
           | { currency?: string; value?: { minValue?: number; maxValue?: number; value?: number } }
           | undefined;
         const salVal = baseSal?.value;
-        const salary = salVal?.minValue && salVal?.maxValue
-          ? `${baseSal?.currency || ''} ${salVal.minValue} - ${salVal.maxValue}`.trim()
-          : salVal?.value
-            ? `${baseSal?.currency || ''} ${salVal.value}`.trim()
-            : 'See listing';
+        const salary =
+          salVal?.minValue && salVal?.maxValue
+            ? `${baseSal?.currency || ''} ${salVal.minValue} - ${salVal.maxValue}`.trim()
+            : salVal?.value
+              ? `${baseSal?.currency || ''} ${salVal.value}`.trim()
+              : 'See listing';
 
         jobs.push({
           id: `${platformName.toLowerCase()}-ld-${jobs.length}`,
@@ -156,7 +189,7 @@ function parseRozeeHtmlLinks(html: string, defaultLoc: string): RawJob[] {
     /<a[^>]+href=["'](https?:\/\/(?:www\.)?rozee\.pk\/[^"']*?-\d+[^"']*|\/[^"']*?-jobs-[^"']*?)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m: RegExpExecArray | null;
 
-  while ((m = linkRegex.exec(html)) !== null && jobs.length < 10) {
+  while ((m = linkRegex.exec(html)) !== null && jobs.length < 15) {
     const rawHref = m[1];
     const title = stripHtml(m[2]);
     if (!title || title.length < 4 || title.length > 120) continue;
@@ -183,7 +216,7 @@ function parseRozeeHtmlLinks(html: string, defaultLoc: string): RawJob[] {
 }
 
 function buildSearchTerms(cv: GeneratedCV, query: string): string[] {
-  const words = `${query} ${cv.skills.slice(0, 5).join(' ')}`
+  const words = `${query} ${cv.skills.slice(0, 6).join(' ')}`
     .toLowerCase()
     .replace(/[^a-z0-9+#.\s-]/g, ' ')
     .split(/\s+/)
@@ -206,6 +239,7 @@ async function queryPlatform(
   query: string,
   location: string,
   cv: GeneratedCV,
+  searchScope: SearchScope,
 ): Promise<{ jobs: RawJob[]; error?: string }> {
   if (!platform.enabled) return { jobs: [] };
   if (platform.requiresKey && !platform.apiKey.trim()) {
@@ -218,7 +252,7 @@ async function queryPlatform(
 
   try {
     if (platform.id === 'rozee') {
-      const searchStr = `${cleanRole} ${cleanLoc}`.trim();
+      const searchStr = searchScope === 'worldwide' ? cleanRole : `${cleanRole} ${cleanLoc}`.trim();
       const url = `https://www.rozee.pk/job/jsearch/q/${encodeURIComponent(searchStr)}/`;
       const res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -228,7 +262,7 @@ async function queryPlatform(
         jobs = parseRozeeHtmlLinks(html, cleanLoc || 'Pakistan');
       }
       return {
-        jobs: jobs.slice(0, 10).map((j) => ({
+        jobs: jobs.slice(0, 12).map((j) => ({
           ...j,
           applyUrl: j.applyUrl || url,
         })),
@@ -236,14 +270,14 @@ async function queryPlatform(
     }
 
     if (platform.id === 'indeed_pk') {
-      const loc = cleanLoc || 'Lahore';
+      const loc = cleanLoc || 'Pakistan';
       const url = `https://pk.indeed.com/jobs?q=${encodeURIComponent(cleanRole)}&l=${encodeURIComponent(loc)}`;
       const res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       const jobs = parseJsonLdJobPostings(html, 'Indeed Pakistan', loc);
       return {
-        jobs: jobs.slice(0, 10).map((j) => ({
+        jobs: jobs.slice(0, 12).map((j) => ({
           ...j,
           applyUrl: j.applyUrl || url,
         })),
@@ -251,14 +285,14 @@ async function queryPlatform(
     }
 
     if (platform.id === 'mustakbil') {
-      const loc = cleanLoc || 'Lahore';
+      const loc = cleanLoc || 'Pakistan';
       const url = `https://www.mustakbil.com/jobs/search?keywords=${encodeURIComponent(cleanRole)}&location=${encodeURIComponent(loc)}`;
       const res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       const jobs = parseJsonLdJobPostings(html, 'Mustakbil.com', loc);
       return {
-        jobs: jobs.slice(0, 10).map((j) => ({
+        jobs: jobs.slice(0, 12).map((j) => ({
           ...j,
           applyUrl: j.applyUrl || url,
         })),
@@ -266,29 +300,30 @@ async function queryPlatform(
     }
 
     if (platform.id === 'remotive') {
-      const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cleanRole)}&limit=15`;
+      const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cleanRole)}&limit=25`;
       let res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       let data = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
       let list = data.jobs || [];
 
-      if (list.length === 0 && cv.skills[0]) {
-        res = await fetchWithTimeout(
-          `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cv.skills[0])}&limit=15`,
-        );
+      if (list.length < 5) {
+        res = await fetchWithTimeout('https://remotive.com/api/remote-jobs?limit=40');
         if (res.ok) {
           data = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
-          list = data.jobs || [];
+          const extra = (data.jobs || []).filter((j) =>
+            matchesSearchTerms(`${j.title || ''} ${j.category || ''} ${j.description || ''}`, terms),
+          );
+          list = [...list, ...extra];
         }
       }
 
-      const jobs: RawJob[] = list.slice(0, 10).map((j, idx) => {
+      const jobs: RawJob[] = list.slice(0, 18).map((j, idx) => {
         const desc = stripHtml(j.description);
         return {
           id: `remotive-${j.id ?? idx}`,
           title: String(j.title || 'Remote Role'),
           company: String(j.company_name || 'Company'),
-          location: String(j.candidate_required_location || 'Remote'),
+          location: String(j.candidate_required_location || 'Worldwide'),
           workType: 'Remote',
           salary: String(j.salary || 'Not disclosed'),
           platform: 'Remotive',
@@ -312,14 +347,14 @@ async function queryPlatform(
           terms,
         ),
       );
-      const jobs: RawJob[] = filtered.slice(0, 10).map((j, idx) => {
+      const jobs: RawJob[] = filtered.slice(0, 18).map((j, idx) => {
         const desc = stripHtml(j.description);
         const tags = Array.isArray(j.tags) ? j.tags.map(String) : [];
         return {
           id: `arbeitnow-${j.slug ?? idx}`,
           title: String(j.title || 'Role'),
           company: String(j.company_name || 'Company'),
-          location: String(j.location || (j.remote ? 'Remote' : 'Global')),
+          location: String(j.location || (j.remote ? 'Remote / Europe' : 'Global')),
           workType: j.remote ? 'Remote' : 'Hybrid / Onsite',
           salary: 'See listing',
           platform: 'Arbeitnow',
@@ -348,7 +383,7 @@ async function queryPlatform(
           terms,
         ),
       );
-      const jobs: RawJob[] = filtered.slice(0, 10).map((j, idx) => {
+      const jobs: RawJob[] = filtered.slice(0, 18).map((j, idx) => {
         const desc = stripHtml(j.description);
         const tags = Array.isArray(j.tags) ? j.tags.map(String) : [];
         const minSal = j.salary_min ? `$${j.salary_min}` : '';
@@ -357,7 +392,7 @@ async function queryPlatform(
           id: `remoteok-${j.id ?? idx}`,
           title: String(j.position || 'Remote Role'),
           company: String(j.company || 'Company'),
-          location: String(j.location || 'Remote'),
+          location: String(j.location || 'Worldwide'),
           workType: 'Remote',
           salary: minSal && maxSal ? `${minSal} - ${maxSal}` : 'See listing',
           platform: 'RemoteOK',
@@ -374,18 +409,24 @@ async function queryPlatform(
     }
 
     if (platform.id === 'themuse') {
-      const res = await fetchWithTimeout('https://www.themuse.com/api/public/jobs?page=1');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
-      const filtered = (data.results || []).filter((j) =>
+      const pages = [1, 2];
+      const pageResults = await Promise.all(
+        pages.map((page) =>
+          fetchWithTimeout(`https://www.themuse.com/api/public/jobs?page=${page}`).then((r) =>
+            r.ok ? (r.json() as Promise<{ results?: Array<Record<string, unknown>> }>) : { results: [] },
+          ),
+        ),
+      );
+      const allMuse = pageResults.flatMap((p) => p.results || []);
+      const filtered = allMuse.filter((j) =>
         matchesSearchTerms(`${j.name || ''} ${j.contents || ''}`, terms),
       );
-      const jobs: RawJob[] = filtered.slice(0, 8).map((j, idx) => {
+      const jobs: RawJob[] = filtered.slice(0, 15).map((j, idx) => {
         const desc = stripHtml(j.contents);
         const comp = (j.company as { name?: string } | undefined)?.name || 'Company';
         const locs = Array.isArray(j.locations)
           ? (j.locations as Array<{ name?: string }>).map((l) => l.name).filter(Boolean).join(', ')
-          : 'See listing';
+          : 'Worldwide';
         const refs = j.refs as { landing_page?: string } | undefined;
         return {
           id: `themuse-${j.id ?? idx}`,
@@ -405,10 +446,81 @@ async function queryPlatform(
       return { jobs };
     }
 
+    if (platform.id === 'himalayas') {
+      const res = await fetchWithTimeout('https://himalayas.app/jobs/api?limit=35');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
+      const filtered = (data.jobs || []).filter((j) =>
+        matchesSearchTerms(
+          `${j.title || ''} ${j.description || ''} ${(Array.isArray(j.categories) ? j.categories.join(' ') : '')}`,
+          terms,
+        ),
+      );
+      const jobs: RawJob[] = filtered.slice(0, 18).map((j, idx) => {
+        const desc = stripHtml(j.description || j.excerpt);
+        const locList = Array.isArray(j.locationRestrictions)
+          ? j.locationRestrictions.map(String).join(', ')
+          : 'Worldwide';
+        const minSal = j.minSalary ? `$${j.minSalary}` : '';
+        const maxSal = j.maxSalary ? `$${j.maxSalary}` : '';
+        return {
+          id: `himalayas-${j.guid ?? idx}`,
+          title: String(j.title || 'Remote Role'),
+          company: String(j.companyName || 'Company'),
+          location: locList || 'Worldwide',
+          workType: 'Remote',
+          salary: minSal && maxSal ? `${minSal} - ${maxSal}` : 'See listing',
+          platform: 'Himalayas',
+          sourceMode: 'live-api',
+          applyUrl: String(j.applicationLink || j.guid || ''),
+          postedAt: j.pubDate
+            ? new Date(Number(j.pubDate) * 1000).toISOString().slice(0, 10)
+            : 'Recent',
+          description: desc.slice(0, 420),
+          requiredSkills: extractSkillsFromText(`${j.title} ${desc}`),
+        };
+      });
+      return { jobs };
+    }
+
+    if (platform.id === 'jobicy') {
+      const res = await fetchWithTimeout(
+        `https://jobicy.com/api/v2/remote-jobs?count=30&tag=${encodeURIComponent(cleanRole.split(/\s+/)[0] || '')}`,
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
+      const list = data.jobs || [];
+      const filtered = list.filter((j) =>
+        matchesSearchTerms(`${j.jobTitle || ''} ${j.jobExcerpt || ''} ${j.jobDescription || ''}`, terms),
+      );
+      const useList = filtered.length > 0 ? filtered : list;
+      const jobs: RawJob[] = useList.slice(0, 15).map((j, idx) => {
+        const desc = stripHtml(j.jobExcerpt || j.jobDescription);
+        return {
+          id: `jobicy-${j.id ?? idx}`,
+          title: String(j.jobTitle || 'Global Remote Role'),
+          company: String(j.companyName || 'Company'),
+          location: String(j.jobGeo || 'Worldwide'),
+          workType: 'Remote',
+          salary:
+            j.annualSalaryMin && j.annualSalaryMax
+              ? `${j.salaryCurrency || 'USD'} ${j.annualSalaryMin} - ${j.annualSalaryMax}`
+              : 'See listing',
+          platform: 'Jobicy',
+          sourceMode: 'live-api',
+          applyUrl: String(j.url || ''),
+          postedAt: String(j.pubDate || 'Recent').slice(0, 10),
+          description: desc.slice(0, 420),
+          requiredSkills: extractSkillsFromText(`${j.jobTitle} ${desc}`),
+        };
+      });
+      return { jobs };
+    }
+
     if (platform.id === 'jsearch') {
       const host = platform.secondaryKey.trim() || 'jsearch.p.rapidapi.com';
-      const q = `${cleanRole} ${cleanLoc}`.trim();
-      const url = `https://${host}/search?query=${encodeURIComponent(q)}&num_pages=1`;
+      const q = searchScope === 'worldwide' ? cleanRole : `${cleanRole} ${cleanLoc}`.trim();
+      const url = `https://${host}/search?query=${encodeURIComponent(q)}&num_pages=2`;
       const res = await fetchWithTimeout(url, {
         headers: {
           'x-rapidapi-key': platform.apiKey.trim(),
@@ -417,7 +529,7 @@ async function queryPlatform(
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { data?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.data || []).slice(0, 10).map((j, idx) => {
+      const jobs: RawJob[] = (data.data || []).slice(0, 18).map((j, idx) => {
         const desc = stripHtml(j.job_description);
         const minSal = j.job_min_salary ? `$${j.job_min_salary}` : '';
         const maxSal = j.job_max_salary ? `$${j.job_max_salary}` : '';
@@ -425,7 +537,7 @@ async function queryPlatform(
           id: `jsearch-${j.job_id ?? idx}`,
           title: String(j.job_title || 'Role'),
           company: String(j.employer_name || 'Company'),
-          location: [j.job_city, j.job_country].filter(Boolean).join(', ') || 'See listing',
+          location: [j.job_city, j.job_country].filter(Boolean).join(', ') || 'Global',
           workType: j.job_is_remote ? 'Remote' : 'Onsite / Hybrid',
           salary: minSal && maxSal ? `${minSal} - ${maxSal}` : 'Not disclosed',
           platform: String(j.job_publisher || 'JSearch (LinkedIn/Indeed)'),
@@ -440,12 +552,12 @@ async function queryPlatform(
     }
 
     if (platform.id === 'serpapi') {
-      const loc = cleanLoc || platform.region || 'Lahore, Pakistan';
+      const loc = searchScope === 'worldwide' ? 'Worldwide' : cleanLoc || platform.region || 'United States';
       const url = `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(cleanRole)}&location=${encodeURIComponent(loc)}&api_key=${encodeURIComponent(platform.apiKey.trim())}`;
       const res = await fetchWithTimeout(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { jobs_results?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.jobs_results || []).slice(0, 10).map((j, idx) => {
+      const jobs: RawJob[] = (data.jobs_results || []).slice(0, 15).map((j, idx) => {
         const desc = stripHtml(j.description);
         const applyOpts = j.apply_options as Array<{ link?: string; title?: string }> | undefined;
         return {
@@ -471,18 +583,18 @@ async function queryPlatform(
     }
 
     if (platform.id === 'serper') {
-      const q = `(site:rozee.pk OR site:pk.indeed.com OR site:indeed.com OR site:linkedin.com/jobs OR site:mustakbil.com OR site:boards.greenhouse.io OR site:jobs.lever.co) "${cleanRole}" ${cleanLoc || ''}`.trim();
+      const q = `(site:linkedin.com/jobs OR site:indeed.com OR site:pk.indeed.com OR site:rozee.pk OR site:mustakbil.com OR site:bayt.com OR site:boards.greenhouse.io OR site:jobs.lever.co) "${cleanRole}" ${searchScope === 'worldwide' ? '' : cleanLoc || ''}`.trim();
       const res = await fetchWithTimeout('https://google.serper.dev/search', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-API-KEY': platform.apiKey.trim(),
         },
-        body: JSON.stringify({ q, num: 12 }),
+        body: JSON.stringify({ q, num: 20 }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { organic?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.organic || []).slice(0, 12).map((r, idx) => {
+      const jobs: RawJob[] = (data.organic || []).slice(0, 20).map((r, idx) => {
         const titleStr = String(r.title || 'Job Opening');
         const parts = titleStr.split(/\s[-|–]\s/);
         const link = String(r.link || '');
@@ -494,17 +606,19 @@ async function queryPlatform(
               ? 'LinkedIn (Google)'
               : link.includes('mustakbil.com')
                 ? 'Mustakbil (Google)'
-                : link.includes('greenhouse.io')
-                  ? 'Greenhouse (Google)'
-                  : link.includes('lever.co')
-                    ? 'Lever (Google)'
-                    : 'Google Search';
+                : link.includes('bayt.com')
+                  ? 'Bayt (Google)'
+                  : link.includes('greenhouse.io')
+                    ? 'Greenhouse (Google)'
+                    : link.includes('lever.co')
+                      ? 'Lever (Google)'
+                      : 'Google Search';
         const snippet = stripHtml(r.snippet);
         return {
           id: `serper-${idx}`,
           title: parts[0] || titleStr,
           company: parts[1] || 'See job page',
-          location: cleanLoc || 'See listing',
+          location: searchScope === 'worldwide' ? 'Worldwide' : cleanLoc || 'See listing',
           workType: snippet.toLowerCase().includes('remote') ? 'Remote' : 'Hybrid / Onsite',
           salary: 'See listing',
           platform: sourceTag,
@@ -519,19 +633,19 @@ async function queryPlatform(
     }
 
     if (platform.id === 'tavily') {
-      const q = `hiring "${cleanRole}" ${cleanLoc || ''} jobs site:rozee.pk OR site:pk.indeed.com OR site:linkedin.com/jobs OR site:mustakbil.com`;
+      const q = `hiring "${cleanRole}" ${searchScope === 'worldwide' ? 'worldwide remote' : cleanLoc || ''} jobs site:linkedin.com/jobs OR site:indeed.com OR site:rozee.pk OR site:mustakbil.com`;
       const res = await fetchWithTimeout('https://api.tavily.com/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           api_key: platform.apiKey.trim(),
           query: q,
-          max_results: 10,
+          max_results: 15,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.results || []).slice(0, 10).map((r, idx) => {
+      const jobs: RawJob[] = (data.results || []).slice(0, 15).map((r, idx) => {
         const titleStr = String(r.title || 'Job Opening');
         const parts = titleStr.split(/\s[-|–]\s/);
         const url = String(r.url || '');
@@ -547,7 +661,7 @@ async function queryPlatform(
           id: `tavily-${idx}`,
           title: parts[0] || titleStr,
           company: parts[1] || 'See job page',
-          location: cleanLoc || 'See listing',
+          location: searchScope === 'worldwide' ? 'Worldwide' : cleanLoc || 'See listing',
           workType: content.toLowerCase().includes('remote') ? 'Remote' : 'Hybrid / Onsite',
           salary: 'See listing',
           platform: src,
@@ -562,40 +676,52 @@ async function queryPlatform(
     }
 
     if (platform.id === 'adzuna') {
-      const country = (platform.region || 'us').toLowerCase();
+      const countries =
+        searchScope === 'worldwide'
+          ? ['us', 'gb', 'ca', 'au', 'de', 'sg']
+          : [(platform.region || 'us').toLowerCase()];
       const appId = platform.secondaryKey.trim();
       const appKey = platform.apiKey.trim();
       if (!appId) return { jobs: [], error: 'Adzuna requires App ID in Secondary Key' };
-      const url = `https://api.adzuna.com/v1/api/jobs/${encodeURIComponent(country)}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=10&what=${encodeURIComponent(cleanRole)}`;
-      const res = await fetchWithTimeout(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.results || []).slice(0, 10).map((j, idx) => {
-        const desc = stripHtml(j.description);
-        const comp =
-          (j.company as { display_name?: string } | undefined)?.display_name || 'Company';
-        const loc =
-          (j.location as { display_name?: string } | undefined)?.display_name ||
-          country.toUpperCase();
-        return {
-          id: `adzuna-${j.id ?? idx}`,
-          title: String(j.title || 'Role'),
-          company: comp,
-          location: loc,
-          workType: loc.toLowerCase().includes('remote') ? 'Remote' : 'Hybrid / Onsite',
-          salary:
-            j.salary_min && j.salary_max
-              ? `${Math.round(Number(j.salary_min))} - ${Math.round(Number(j.salary_max))}`
-              : 'Competitive',
-          platform: 'Adzuna',
-          sourceMode: 'live-api',
-          applyUrl: String(j.redirect_url || ''),
-          postedAt: String(j.created || 'Recent').slice(0, 10),
-          description: desc.slice(0, 420),
-          requiredSkills: extractSkillsFromText(`${j.title} ${desc}`),
-        };
-      });
-      return { jobs };
+
+      const countryResults = await Promise.all(
+        countries.map(async (country) => {
+          try {
+            const url = `https://api.adzuna.com/v1/api/jobs/${encodeURIComponent(country)}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=8&what=${encodeURIComponent(cleanRole)}`;
+            const res = await fetchWithTimeout(url);
+            if (!res.ok) return [];
+            const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
+            return (data.results || []).map((j, idx) => {
+              const desc = stripHtml(j.description);
+              const comp =
+                (j.company as { display_name?: string } | undefined)?.display_name || 'Company';
+              const loc =
+                (j.location as { display_name?: string } | undefined)?.display_name ||
+                country.toUpperCase();
+              return {
+                id: `adzuna-${country}-${j.id ?? idx}`,
+                title: String(j.title || 'Role'),
+                company: comp,
+                location: `${loc} (${country.toUpperCase()})`,
+                workType: loc.toLowerCase().includes('remote') ? 'Remote' : 'Hybrid / Onsite',
+                salary:
+                  j.salary_min && j.salary_max
+                    ? `${Math.round(Number(j.salary_min))} - ${Math.round(Number(j.salary_max))}`
+                    : 'Competitive',
+                platform: `Adzuna ${country.toUpperCase()}`,
+                sourceMode: 'live-api' as const,
+                applyUrl: String(j.redirect_url || ''),
+                postedAt: String(j.created || 'Recent').slice(0, 10),
+                description: desc.slice(0, 420),
+                requiredSkills: extractSkillsFromText(`${j.title} ${desc}`),
+              };
+            });
+          } catch {
+            return [];
+          }
+        }),
+      );
+      return { jobs: countryResults.flat() };
     }
 
     if (platform.id === 'jooble') {
@@ -605,18 +731,18 @@ async function queryPlatform(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           keywords: cleanRole,
-          location: cleanLoc || platform.region || '',
+          location: searchScope === 'worldwide' ? '' : cleanLoc || platform.region || '',
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
-      const jobs: RawJob[] = (data.jobs || []).slice(0, 10).map((j, idx) => {
+      const jobs: RawJob[] = (data.jobs || []).slice(0, 15).map((j, idx) => {
         const desc = stripHtml(j.snippet);
         return {
           id: `jooble-${j.id ?? idx}`,
           title: String(j.title || 'Role'),
           company: String(j.company || 'Company'),
-          location: String(j.location || 'See listing'),
+          location: String(j.location || 'Worldwide'),
           workType: String(j.location || '').toLowerCase().includes('remote')
             ? 'Remote'
             : 'Onsite / Hybrid',
@@ -652,7 +778,7 @@ async function queryPlatform(
            (raw as { results?: unknown[] }).results ||
            []);
       const jobs: RawJob[] = (arr as Array<Record<string, unknown>>)
-        .slice(0, 10)
+        .slice(0, 15)
         .map((j, idx) => ({
           id: `custom-${j.id ?? idx}`,
           title: String(j.title || j.job_title || 'Role'),
@@ -773,9 +899,27 @@ export async function searchAndMatchJobs(params: {
   aiMode: AIMode;
   queryHint?: string;
   locationHint?: string;
+  searchScope?: SearchScope;
+  excludeJobKeys?: string[];
   skipExternalAI?: boolean;
-}): Promise<{ jobs: MatchedJob[]; bestJobId: string | null; meta: SearchMeta }> {
-  const { cv, platforms, provider, aiMode, queryHint, locationHint, skipExternalAI } = params;
+}): Promise<{
+  jobs: MatchedJob[];
+  bestJobId: string | null;
+  meta: SearchMeta;
+  newlyShownKeys: string[];
+}> {
+  const {
+    cv,
+    platforms,
+    provider,
+    aiMode,
+    queryHint,
+    locationHint,
+    searchScope = 'worldwide',
+    excludeJobKeys = [],
+    skipExternalAI,
+  } = params;
+
   const query = (
     queryHint ||
     cv.headline ||
@@ -787,12 +931,12 @@ export async function searchAndMatchJobs(params: {
   const enabledPlatforms = platforms.filter((p) => p.enabled);
 
   const platformPromise = Promise.all(
-    enabledPlatforms.map((p) => queryPlatform(p, query, location, cv)),
+    enabledPlatforms.map((p) => queryPlatform(p, query, location, cv, searchScope)),
   );
 
   const briefPromise: Promise<AIResearchBrief | undefined> =
     aiMode === 'ai-research'
-      ? buildJobResearchBrief({ cv, provider, queryHint: query, skipExternalAI })
+      ? buildJobResearchBrief({ cv, provider, queryHint: query, searchScope, skipExternalAI })
       : Promise.resolve(undefined);
 
   const [results, researchBrief] = await Promise.all([platformPromise, briefPromise]);
@@ -805,17 +949,32 @@ export async function searchAndMatchJobs(params: {
     if (r.error) errors.push(r.error);
   });
 
-  const uniqueMap = new Map<string, RawJob>();
+  const excludedSet = new Set(excludeJobKeys);
+  const seenInBatch = new Set<string>();
+  const freshJobs: RawJob[] = [];
+  let excludedDuplicatesCount = 0;
+
   for (const job of rawJobs) {
-    const key = `${job.title.toLowerCase()}::${job.company.toLowerCase()}`;
-    if (!uniqueMap.has(key)) uniqueMap.set(key, job);
+    const keys = getJobDedupeKeys(job);
+    const alreadyInBatch = keys.some((k) => seenInBatch.has(k));
+    if (alreadyInBatch) continue;
+
+    const alreadyShownEarlier = keys.some((k) => excludedSet.has(k));
+    if (alreadyShownEarlier) {
+      excludedDuplicatesCount += 1;
+      continue;
+    }
+
+    keys.forEach((k) => seenInBatch.add(k));
+    freshJobs.push(job);
   }
 
-  const finalJobs = Array.from(uniqueMap.values())
+  const finalJobs = freshJobs
     .map((job) => scoreJobAgainstCV(job, cv, `${queryHint || ''} ${locationHint || ''}`))
     .sort((a, b) => b.matchScore - a.matchScore)
-    .slice(0, 15);
+    .slice(0, 18);
 
+  const newlyShownKeys = finalJobs.flatMap((j) => getJobDedupeKeys(j));
   const liveCount = finalJobs.filter((j) => j.sourceMode === 'live-api').length;
   const webSearchCount = finalJobs.filter((j) => j.sourceMode === 'web-search').length;
 
@@ -823,19 +982,22 @@ export async function searchAndMatchJobs(params: {
     platformsQueried: enabledPlatforms.map((p) => p.name),
     liveResultsCount: liveCount,
     webSearchCount,
+    excludedDuplicatesCount,
+    searchScope,
     aiModeUsed: aiMode,
     providerUsed: provider.name,
     platformErrors: errors.length > 0 ? errors : undefined,
     researchBrief,
     notes:
       finalJobs.length > 0
-        ? `Showing ${finalJobs.length} real online job postings fetched from live platforms.`
-        : 'Use the direct Rozee.pk, Indeed Pakistan, LinkedIn, Mustakbil, and Google Jobs links below, or run locally on your laptop to fetch live postings.',
+        ? `Showing ${finalJobs.length} fresh non-repeated jobs across ${searchScope === 'worldwide' ? 'all countries worldwide' : location || 'target region'}.`
+        : 'Use the direct Worldwide & Regional job links below, or run locally on your laptop to fetch live postings.',
   };
 
   return {
     jobs: finalJobs,
     bestJobId: finalJobs[0]?.id ?? null,
     meta,
+    newlyShownKeys,
   };
 }
