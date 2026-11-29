@@ -1,0 +1,932 @@
+import React, { useState } from 'react';
+import {
+  Bot,
+  Briefcase,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plus,
+  Save,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  Users,
+  Wand2,
+} from 'lucide-react';
+import {
+  AIProviderType,
+  AppSettings,
+  AutoPromptPreset,
+  CandidatePreset,
+  JobPlatformId,
+} from '../../shared/types';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  onSaveSettings: (next: AppSettings) => Promise<void>;
+  onUsePresetInChat: (preset: CandidatePreset) => void;
+}
+
+type SettingsTab = 'ai' | 'platforms' | 'candidates' | 'autoprompts';
+
+const PROVIDER_MODELS: Record<AIProviderType, string[]> = {
+  'smart-builtin': ['smart-local-engine'],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
+  anthropic: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  custom: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'meta-llama/llama-3.3-70b-instruct'],
+};
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  onSaveSettings,
+  onUsePresetInChat,
+}) => {
+  const [tab, setTab] = useState<SettingsTab>('ai');
+  const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
+  const [saving, setSaving] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
+  const [showAIKey, setShowAIKey] = useState(false);
+  const [visiblePlatformKeys, setVisiblePlatformKeys] = useState<Record<string, boolean>>({});
+  const [editingPresetId, setEditingPresetId] = useState<string>(
+    settings.candidatePresets[0]?.id || '',
+  );
+  const [skillsInput, setSkillsInput] = useState<string>(() => {
+    const p = settings.candidatePresets[0];
+    return p ? p.skills.join(', ') : '';
+  });
+
+  const handleSave = async (nextDraft: AppSettings = draft) => {
+    setSaving(true);
+    try {
+      await onSaveSettings(nextDraft);
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectPresetForEdit = (preset: CandidatePreset) => {
+    setEditingPresetId(preset.id);
+    setSkillsInput(preset.skills.join(', '));
+  };
+
+  const editingPreset =
+    draft.candidatePresets.find((p) => p.id === editingPresetId) ||
+    draft.candidatePresets[0] ||
+    null;
+
+  const updateEditingPreset = (patch: Partial<CandidatePreset>) => {
+    if (!editingPreset) return;
+    setDraft((prev) => ({
+      ...prev,
+      candidatePresets: prev.candidatePresets.map((p) =>
+        p.id === editingPreset.id
+          ? { ...p, ...patch, updatedAt: new Date().toISOString() }
+          : p,
+      ),
+    }));
+  };
+
+  const handleAddCandidatePreset = () => {
+    const id = `preset-${Date.now()}`;
+    const newPreset: CandidatePreset = {
+      id,
+      presetName: `Custom Candidate ${draft.candidatePresets.length + 1}`,
+      fullName: '',
+      email: '',
+      phone: '',
+      location: '',
+      linkedin: '',
+      portfolio: '',
+      targetRole: '',
+      experienceLevel: 'Mid-Senior',
+      yearsOfExperience: '3',
+      workPreference: 'Remote',
+      salaryExpectation: '',
+      summary: '',
+      skills: [],
+      experience: '',
+      education: '',
+      certifications: '',
+      customNotes: '',
+      updatedAt: new Date().toISOString(),
+    };
+    setDraft((prev) => ({
+      ...prev,
+      candidatePresets: [...prev.candidatePresets, newPreset],
+      activeCandidatePresetId: prev.activeCandidatePresetId || id,
+    }));
+    setEditingPresetId(id);
+    setSkillsInput('');
+  };
+
+  const handleDuplicatePreset = (preset: CandidatePreset) => {
+    const id = `preset-${Date.now()}`;
+    const copy: CandidatePreset = {
+      ...structuredClone(preset),
+      id,
+      presetName: `${preset.presetName} (Copy)`,
+      updatedAt: new Date().toISOString(),
+    };
+    setDraft((prev) => ({
+      ...prev,
+      candidatePresets: [...prev.candidatePresets, copy],
+    }));
+    setEditingPresetId(id);
+    setSkillsInput(copy.skills.join(', '));
+  };
+
+  const handleDeletePreset = (id: string) => {
+    if (draft.candidatePresets.length <= 1) return;
+    const remaining = draft.candidatePresets.filter((p) => p.id !== id);
+    setDraft((prev) => ({
+      ...prev,
+      candidatePresets: remaining,
+      activeCandidatePresetId:
+        prev.activeCandidatePresetId === id ? remaining[0]?.id || null : prev.activeCandidatePresetId,
+    }));
+    if (editingPresetId === id && remaining[0]) {
+      setEditingPresetId(remaining[0].id);
+      setSkillsInput(remaining[0].skills.join(', '));
+    }
+  };
+
+  const updatePlatform = (id: JobPlatformId, patch: Partial<AppSettings['jobPlatforms'][number]>) => {
+    setDraft((prev) => ({
+      ...prev,
+      jobPlatforms: prev.jobPlatforms.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    }));
+  };
+
+  const updateAutoPrompt = (id: string, patch: Partial<AutoPromptPreset>) => {
+    setDraft((prev) => ({
+      ...prev,
+      autoPrompts: prev.autoPrompts.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+    }));
+  };
+
+  const addAutoPrompt = () => {
+    const id = `prompt-${Date.now()}`;
+    setDraft((prev) => ({
+      ...prev,
+      autoPrompts: [
+        ...prev.autoPrompts,
+        {
+          id,
+          label: 'Custom Job Prompt',
+          badge: 'Custom',
+          description: 'Custom prompt inserted into chat',
+          promptTemplate:
+            'Create an ATS CV and find best suited jobs for my details below:\n\nCandidate Details:\n',
+        },
+      ],
+    }));
+  };
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-slate-50">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">Settings & Presets</h2>
+          <p className="text-xs text-slate-500">
+            Configure your AI API key, Job Platform APIs, Candidate Presets, and Chat Auto-Prompts.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => handleSave()}
+          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+        >
+          {savedToast ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+          {savedToast ? 'Saved!' : saving ? 'Saving...' : 'Save All Settings'}
+        </button>
+      </div>
+
+      {/* Sub-navigation tabs */}
+      <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-6 pt-2">
+        {[
+          { id: 'ai', label: 'AI Provider & API Key', icon: Bot },
+          { id: 'platforms', label: 'Job Platform APIs', icon: KeyRound },
+          {
+            id: 'candidates',
+            label: `Candidate Presets (${draft.candidatePresets.length})`,
+            icon: Users,
+          },
+          { id: 'autoprompts', label: 'Chat Auto-Prompts', icon: Wand2 },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id as SettingsTab)}
+              className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
+                active
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto p-6">
+        {tab === 'ai' && (
+          <div className="mx-auto max-w-3xl space-y-6">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">AI Model & API Connection</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Connect your own OpenAI, Anthropic, Gemini, or OpenRouter/Custom API key. Leave on{' '}
+                    <strong>Built-in Smart Engine</strong> to test immediately without any key.
+                  </p>
+                </div>
+                <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                  {draft.ai.provider === 'smart-builtin'
+                    ? 'Built-in Mode'
+                    : draft.ai.apiKey
+                      ? 'API Key Configured'
+                      : 'Key Needed'}
+                </span>
+              </div>
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    AI Provider
+                  </label>
+                  <select
+                    value={draft.ai.provider}
+                    onChange={(e) => {
+                      const provider = e.target.value as AIProviderType;
+                      const defaultModel = PROVIDER_MODELS[provider][0];
+                      const defaultBase =
+                        provider === 'openai'
+                          ? 'https://api.openai.com/v1'
+                          : provider === 'custom'
+                            ? 'https://openrouter.ai/api/v1'
+                            : '';
+                      setDraft((prev) => ({
+                        ...prev,
+                        ai: {
+                          ...prev.ai,
+                          provider,
+                          model: defaultModel,
+                          baseUrl: defaultBase || prev.ai.baseUrl,
+                        },
+                      }));
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="smart-builtin">Built-in Smart Engine (No API Key Needed)</option>
+                    <option value="openai">OpenAI (ChatGPT / GPT-4o)</option>
+                    <option value="anthropic">Anthropic (Claude)</option>
+                    <option value="gemini">Google Gemini</option>
+                    <option value="custom">OpenRouter / Custom OpenAI-Compatible</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Model Name
+                  </label>
+                  <input
+                    type="text"
+                    list="ai-model-suggestions"
+                    value={draft.ai.model}
+                    disabled={draft.ai.provider === 'smart-builtin'}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        ai: { ...prev.ai, model: e.target.value },
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+                  />
+                  <datalist id="ai-model-suggestions">
+                    {PROVIDER_MODELS[draft.ai.provider].map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+
+                {draft.ai.provider !== 'smart-builtin' && (
+                  <div className="sm:col-span-2">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      API Key
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showAIKey ? 'text' : 'password'}
+                        placeholder={`Paste your ${draft.ai.provider} API key...`}
+                        value={draft.ai.apiKey}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            ai: { ...prev.ai, apiKey: e.target.value },
+                          }))
+                        }
+                        className="w-full rounded-xl border border-slate-200 py-2 pl-3 pr-10 text-sm font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAIKey((s) => !s)}
+                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+                      >
+                        {showAIKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(draft.ai.provider === 'openai' || draft.ai.provider === 'custom') && (
+                  <div className="sm:col-span-2">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      API Base URL
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.ai.baseUrl}
+                      placeholder="https://api.openai.com/v1"
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          ai: { ...prev.ai, baseUrl: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'platforms' && (
+          <div className="mx-auto max-w-4xl space-y-4">
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 text-xs text-indigo-900">
+              <strong>How Job Platform APIs work:</strong> Enable any platforms below and add their API
+              keys. When you search for jobs in Chat, the AI queries all enabled platforms in parallel,
+              ranks every job against your CV, and supplements with the Built-in Smart Job Index if
+              external endpoints are offline or unconfigured.
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {draft.jobPlatforms.map((platform) => {
+                const showKey = !!visiblePlatformKeys[platform.id];
+                return (
+                  <div
+                    key={platform.id}
+                    className={`rounded-2xl border bg-white p-5 shadow-sm transition ${
+                      platform.enabled ? 'border-indigo-300 ring-1 ring-indigo-100' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Briefcase className="h-4 w-4 text-indigo-600" />
+                          <h4 className="text-sm font-bold text-slate-900">{platform.name}</h4>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-500">{platform.description}</p>
+                      </div>
+
+                      <label className="relative inline-flex cursor-pointer items-center">
+                        <input
+                          type="checkbox"
+                          checked={platform.enabled}
+                          onChange={(e) =>
+                            updatePlatform(platform.id, { enabled: e.target.checked })
+                          }
+                          className="peer sr-only"
+                        />
+                        <div className="h-5 w-9 rounded-full bg-slate-200 transition peer-checked:bg-indigo-600 after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition after:content-[''] peer-checked:after:translate-x-4" />
+                      </label>
+                    </div>
+
+                    <div className="mt-4 space-y-3">
+                      {platform.requiresKey && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            {platform.id === 'adzuna' ? 'App Key' : 'API Key'}
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showKey ? 'text' : 'password'}
+                              value={platform.apiKey}
+                              placeholder="Enter API key..."
+                              onChange={(e) =>
+                                updatePlatform(platform.id, { apiKey: e.target.value })
+                              }
+                              className="w-full rounded-lg border border-slate-200 py-1.5 pl-3 pr-9 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVisiblePlatformKeys((prev) => ({
+                                  ...prev,
+                                  [platform.id]: !showKey,
+                                }))
+                              }
+                              className="absolute right-2.5 top-1.5 text-slate-400 hover:text-slate-600"
+                            >
+                              {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {(platform.id === 'adzuna' ||
+                        platform.id === 'jsearch' ||
+                        platform.id === 'custom') && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            {platform.id === 'adzuna'
+                              ? 'App ID'
+                              : platform.id === 'jsearch'
+                                ? 'RapidAPI Host'
+                                : 'Auth Header Name'}
+                          </label>
+                          <input
+                            type="text"
+                            value={platform.secondaryKey}
+                            onChange={(e) =>
+                              updatePlatform(platform.id, { secondaryKey: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      {platform.id === 'custom' && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            Custom Endpoint URL
+                          </label>
+                          <input
+                            type="url"
+                            placeholder="https://jobs.example.com/api/search"
+                            value={platform.endpointUrl}
+                            onChange={(e) =>
+                              updatePlatform(platform.id, { endpointUrl: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                          Default Region / Country
+                        </label>
+                        <input
+                          type="text"
+                          value={platform.region}
+                          onChange={(e) =>
+                            updatePlatform(platform.id, { region: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {tab === 'candidates' && (
+          <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[280px_1fr]">
+            {/* Left list of presets */}
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleAddCandidatePreset}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/70 px-4 py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+              >
+                <Plus className="h-4 w-4" />
+                Add Candidate Preset
+              </button>
+
+              <div className="space-y-2">
+                {draft.candidatePresets.map((preset) => {
+                  const isEditing = editingPreset?.id === preset.id;
+                  const isActive = draft.activeCandidatePresetId === preset.id;
+
+                  return (
+                    <div
+                      key={preset.id}
+                      onClick={() => selectPresetForEdit(preset)}
+                      className={`cursor-pointer rounded-xl border p-3 transition ${
+                        isEditing
+                          ? 'border-indigo-500 bg-white shadow-sm ring-1 ring-indigo-200'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-slate-900">
+                            {preset.presetName || 'Untitled Preset'}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-500">
+                            {preset.fullName || 'No name'} · {preset.targetRole || 'No role'}
+                          </div>
+                        </div>
+                        {isActive && (
+                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right preset editor */}
+            {editingPreset && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {editingPreset.presetName || 'Candidate Preset'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Customize every detail—use this preset in Chat with one click.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const updated = {
+                          ...draft,
+                          activeCandidatePresetId: editingPreset.id,
+                        };
+                        setDraft(updated);
+                        handleSave(updated);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        draft.activeCandidatePresetId === editingPreset.id
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      {draft.activeCandidatePresetId === editingPreset.id
+                        ? 'Active Preset'
+                        : 'Set as Active'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handleSave({
+                          ...draft,
+                          activeCandidatePresetId: editingPreset.id,
+                        });
+                        onUsePresetInChat(editingPreset);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Use in Chat
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicatePreset(editingPreset)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      title="Duplicate preset"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+
+                    {draft.candidatePresets.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePreset(editingPreset.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                        title="Delete preset"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Preset Name
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.presetName}
+                      onChange={(e) => updateEditingPreset({ presetName: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Target Role / Headline
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.targetRole}
+                      onChange={(e) => updateEditingPreset({ targetRole: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Full Name
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.fullName}
+                      onChange={(e) => updateEditingPreset({ fullName: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Email
+                    </label>
+                    <input
+                      type="email"
+                      value={editingPreset.email}
+                      onChange={(e) => updateEditingPreset({ email: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Phone
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.phone}
+                      onChange={(e) => updateEditingPreset({ phone: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Location
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.location}
+                      onChange={(e) => updateEditingPreset({ location: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      LinkedIn URL
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.linkedin}
+                      onChange={(e) => updateEditingPreset({ linkedin: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Portfolio / GitHub URL
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.portfolio}
+                      onChange={(e) => updateEditingPreset({ portfolio: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Years of Experience
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.yearsOfExperience}
+                      onChange={(e) =>
+                        updateEditingPreset({ yearsOfExperience: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Work Preference & Salary
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={editingPreset.workPreference}
+                        onChange={(e) =>
+                          updateEditingPreset({ workPreference: e.target.value })
+                        }
+                        className="rounded-xl border border-slate-200 px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      >
+                        <option value="Remote">Remote</option>
+                        <option value="Hybrid">Hybrid</option>
+                        <option value="Onsite">Onsite</option>
+                        <option value="Flexible">Flexible</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Salary expectation"
+                        value={editingPreset.salaryExpectation}
+                        onChange={(e) =>
+                          updateEditingPreset({ salaryExpectation: e.target.value })
+                        }
+                        className="rounded-xl border border-slate-200 px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Skills (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={skillsInput}
+                      onChange={(e) => {
+                        setSkillsInput(e.target.value);
+                        updateEditingPreset({
+                          skills: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        });
+                      }}
+                      placeholder="TypeScript, React, Node.js, SQL, AWS..."
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Professional Summary
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={editingPreset.summary}
+                      onChange={(e) => updateEditingPreset({ summary: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Work Experience (Role | Company | Period + bullet lines)
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={editingPreset.experience}
+                      onChange={(e) => updateEditingPreset({ experience: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Education
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.education}
+                      onChange={(e) => updateEditingPreset({ education: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Certifications
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPreset.certifications}
+                      onChange={(e) => updateEditingPreset({ certifications: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Custom Candidate Notes (anything extra you want included!)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editingPreset.customNotes}
+                      onChange={(e) => updateEditingPreset({ customNotes: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'autoprompts' && (
+          <div className="mx-auto max-w-4xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Chat Auto-Prompt Presets</h3>
+                <p className="text-xs text-slate-500">
+                  These buttons appear right in Chat. Clicking <strong>Jobs</strong> auto-fills the
+                  entire prompt so you only need to add your CV details.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addAutoPrompt}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <Plus className="h-4 w-4" />
+                Add Prompt Preset
+              </button>
+            </div>
+
+            {draft.autoPrompts.map((ap) => (
+              <div
+                key={ap.id}
+                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+              >
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                      Button Label
+                    </label>
+                    <input
+                      type="text"
+                      value={ap.label}
+                      onChange={(e) => updateAutoPrompt(ap.id, { label: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                      Badge
+                    </label>
+                    <input
+                      type="text"
+                      value={ap.badge}
+                      onChange={(e) => updateAutoPrompt(ap.id, { badge: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                      Short Description
+                    </label>
+                    <input
+                      type="text"
+                      value={ap.description}
+                      onChange={(e) => updateAutoPrompt(ap.id, { description: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="mt-3">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Prompt Text Inserted Into Chat
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={ap.promptTemplate}
+                    onChange={(e) => updateAutoPrompt(ap.id, { promptTemplate: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
