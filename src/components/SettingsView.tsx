@@ -4,6 +4,7 @@ import {
   Briefcase,
   Check,
   Copy,
+  Cpu,
   Eye,
   EyeOff,
   KeyRound,
@@ -11,12 +12,15 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   Trash2,
   UserCheck,
   Users,
   Wand2,
+  X,
 } from 'lucide-react';
+import { PROVIDER_CATALOG } from '../../shared/providers';
 import {
   AIMode,
   AIProviderProfile,
@@ -35,69 +39,317 @@ interface SettingsViewProps {
 
 type SettingsTab = 'ai' | 'platforms' | 'candidates' | 'autoprompts';
 
-const PROVIDER_DEFAULTS: Record<
-  AIProviderType,
-  { label: string; baseUrl: string; defaultModel: string; models: string[] }
-> = {
-  'smart-builtin': {
-    label: 'Built-in Smart Engine (No API Key)',
-    baseUrl: '',
-    defaultModel: 'smart-local-engine',
-    models: ['smart-local-engine'],
-  },
-  openai: {
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o3-mini'],
-  },
-  anthropic: {
-    label: 'Anthropic (Claude)',
-    baseUrl: 'https://api.anthropic.com',
-    defaultModel: 'claude-3-5-sonnet-latest',
-    models: ['claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
-  },
-  gemini: {
-    label: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com',
-    defaultModel: 'gemini-2.5-flash',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
-  },
-  openrouter: {
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
-    models: [
-      'openai/gpt-4o-mini',
-      'anthropic/claude-3.5-sonnet',
-      'google/gemini-2.5-flash',
-      'deepseek/deepseek-chat',
-    ],
-  },
-  deepseek: {
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
-  },
-  groq: {
-    label: 'Groq',
-    baseUrl: 'https://api.groq.com/openai/v1',
-    defaultModel: 'llama-3.3-70b-versatile',
-    models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
-  },
-  ollama: {
-    label: 'Ollama (Local)',
-    baseUrl: 'http://localhost:11434/v1',
-    defaultModel: 'llama3.2',
-    models: ['llama3.2', 'qwen2.5:14b', 'mistral'],
-  },
-  'openai-compatible': {
-    label: 'Custom API (OpenAI-Compatible / Cline Style)',
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'custom-model',
-    models: ['custom-model'],
-  },
+interface ProviderModalProps {
+  existing: AIProviderProfile | null;
+  onClose: () => void;
+  onSaveProfile: (profile: AIProviderProfile) => void;
+}
+
+const ProviderModal: React.FC<ProviderModalProps> = ({
+  existing,
+  onClose,
+  onSaveProfile,
+}) => {
+  const initialType: AIProviderType = existing?.providerType || 'openai';
+  const [fields, setFields] = useState<AIProviderProfile>(() =>
+    existing
+      ? { ...existing }
+      : {
+          id: `ai-${Date.now()}`,
+          name: '',
+          providerType: initialType,
+          apiKey: '',
+          baseUrl: PROVIDER_CATALOG[initialType].baseUrl,
+          model: PROVIDER_CATALOG[initialType].model,
+          availableModels: PROVIDER_CATALOG[initialType].model
+            ? [PROVIDER_CATALOG[initialType].model]
+            : [],
+          temperature: 0.4,
+          customHeaders: '',
+        },
+  );
+  const [showKey, setShowKey] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [fetchMsg, setFetchMsg] = useState<string | null>(null);
+
+  const def = PROVIDER_CATALOG[fields.providerType];
+  const showBaseUrl =
+    def.editableUrl ||
+    def.kind === 'compatible';
+
+  const handleChangeType = (nextType: AIProviderType) => {
+    const nextDef = PROVIDER_CATALOG[nextType];
+    setFetchMsg(null);
+    setFields((prev) => ({
+      ...prev,
+      providerType: nextType,
+      baseUrl: nextDef.baseUrl,
+      model: nextDef.model,
+      availableModels: nextDef.model ? [nextDef.model] : [],
+    }));
+  };
+
+  const handleFetchModels = async () => {
+    setFetching(true);
+    setFetchMsg(null);
+    try {
+      const res = await fetch('/api/ai/fetch-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerType: fields.providerType,
+          apiKey: fields.apiKey,
+          baseUrl: fields.baseUrl,
+          customHeaders: fields.customHeaders,
+        }),
+      });
+      const data = (await res.json()) as {
+        models: string[];
+        source: 'live' | 'fallback';
+        message: string;
+      };
+      const models = Array.isArray(data.models) ? data.models : [];
+      setFields((prev) => ({
+        ...prev,
+        availableModels: models,
+        model: prev.model && models.includes(prev.model) ? prev.model : models[0] || prev.model,
+      }));
+      setFetchMsg(data.message);
+    } catch {
+      setFetchMsg('Failed to fetch models from endpoint.');
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveProfile({
+      ...fields,
+      name: fields.name.trim() || def.name,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              {existing ? 'Edit AI Provider' : 'Add an AI Provider'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Save a named profile with its own API key, base URL, and model—add as many as you
+              want.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="max-h-[78vh] space-y-4 overflow-y-auto p-6">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Provider
+              </label>
+              <select
+                value={fields.providerType}
+                onChange={(e) => handleChangeType(e.target.value as AIProviderType)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none"
+              >
+                {Object.entries(PROVIDER_CATALOG).map(([key, val]) => (
+                  <option key={key} value={key}>
+                    {val.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Profile Name
+              </label>
+              <input
+                type="text"
+                value={fields.name}
+                maxLength={60}
+                placeholder={def.name}
+                onChange={(e) => setFields((p) => ({ ...p, name: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {showBaseUrl && (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                API Base URL
+              </label>
+              <input
+                type="url"
+                value={fields.baseUrl}
+                onChange={(e) => setFields((p) => ({ ...p, baseUrl: e.target.value }))}
+                placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"
+                required={fields.providerType === 'custom'}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Include the API path (usually ending in <code>/v1</code>). Works with OpenAI,
+                OpenRouter, Ollama, LM Studio, or any custom Cline-style endpoint.
+              </p>
+            </div>
+          )}
+
+          {fields.providerType !== 'smart-builtin' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                {def.optionalKey ? 'API Key (Optional)' : 'API Key'}
+              </label>
+              <div className="relative">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={fields.apiKey}
+                  onChange={(e) => setFields((p) => ({ ...p, apiKey: e.target.value }))}
+                  placeholder="Paste your API key"
+                  className="w-full rounded-xl border border-slate-200 py-2.5 pl-3 pr-10 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((s) => !s)}
+                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                >
+                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              Chat Model ID
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={fields.model}
+                disabled={fields.providerType === 'smart-builtin'}
+                onChange={(e) => setFields((p) => ({ ...p, model: e.target.value }))}
+                placeholder="Enter model ID or click Fetch models"
+                spellCheck={false}
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+              />
+              {fields.providerType !== 'smart-builtin' && (
+                <button
+                  type="button"
+                  disabled={fetching}
+                  onClick={handleFetchModels}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60"
+                >
+                  {fetching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  Fetch models
+                </button>
+              )}
+            </div>
+          </div>
+
+          {fields.availableModels && fields.availableModels.length > 0 && (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Available Models ({fields.availableModels.length})
+              </label>
+              <select
+                value={fields.availableModels.includes(fields.model) ? fields.model : ''}
+                onChange={(e) => {
+                  if (e.target.value) setFields((p) => ({ ...p, model: e.target.value }));
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="">Choose a model</option>
+                {fields.availableModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {fetchMsg && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900">
+              {fetchMsg}
+            </div>
+          )}
+
+          {fields.providerType !== 'smart-builtin' && (
+            <details className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                Advanced (Temperature & Custom Headers)
+              </summary>
+              <div className="mt-3 space-y-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Temperature ({fields.temperature})
+                  </label>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.1"
+                    value={fields.temperature}
+                    onChange={(e) =>
+                      setFields((p) => ({ ...p, temperature: Number(e.target.value) }))
+                    }
+                    className="w-full accent-indigo-600"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Custom Headers JSON (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={fields.customHeaders || ''}
+                    onChange={(e) =>
+                      setFields((p) => ({ ...p, customHeaders: e.target.value }))
+                    }
+                    placeholder='{"HTTP-Referer": "https://linkden.local"}'
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </details>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Save profile
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 };
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -110,13 +362,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
 
-  // AI provider editor states
-  const [editingAiId, setEditingAiId] = useState<string>(
-    settings.activeAiProviderId || settings.aiProviders[0]?.id || '',
-  );
-  const [showAIKey, setShowAIKey] = useState(false);
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [fetchModelsMsg, setFetchModelsMsg] = useState<string | null>(null);
+  // Curiousity-style AI providers state
+  const [providerSearch, setProviderSearch] = useState('');
+  const [providerFilter, setProviderFilter] = useState('');
+  const [providerDialog, setProviderDialog] = useState<'new' | AIProviderProfile | null>(null);
 
   // Platform & candidate states
   const [visiblePlatformKeys, setVisiblePlatformKeys] = useState<Record<string, boolean>>({});
@@ -147,105 +396,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     const timer = setTimeout(() => {
       onSaveSettings(draft, { silent: true }).catch(() => {});
-    }, 650);
+    }, 550);
     return () => clearTimeout(timer);
   }, [draft]);
 
-  // --- AI Provider Helpers ---
-  const editingAi =
-    draft.aiProviders.find((p) => p.id === editingAiId) || draft.aiProviders[0] || null;
+  // --- Curiousity-style AI Providers Helpers ---
+  const activeProvider =
+    draft.aiProviders.find((p) => p.id === draft.activeAiProviderId) ||
+    draft.aiProviders[0];
 
-  const updateEditingAi = (patch: Partial<AIProviderProfile>) => {
-    if (!editingAi) return;
-    setDraft((prev) => ({
-      ...prev,
-      aiProviders: prev.aiProviders.map((p) =>
-        p.id === editingAi.id ? { ...p, ...patch } : p,
-      ),
-    }));
-  };
+  const filteredProviders = draft.aiProviders.filter((p) => {
+    const matchesType = !providerFilter || p.providerType === providerFilter;
+    const blob = `${p.name} ${PROVIDER_CATALOG[p.providerType]?.name || ''} ${p.model} ${p.baseUrl}`.toLowerCase();
+    return matchesType && blob.includes(providerSearch.trim().toLowerCase());
+  });
 
-  const handleAddAiProvider = () => {
-    const id = `ai-${Date.now()}`;
-    const newProf: AIProviderProfile = {
-      id,
-      name: `Custom Provider ${draft.aiProviders.length + 1}`,
-      providerType: 'openai-compatible',
-      apiKey: '',
-      baseUrl: 'https://api.openai.com/v1',
-      model: '',
-      availableModels: [],
-      temperature: 0.4,
-      customHeaders: '',
-    };
-    setDraft((prev) => ({
-      ...prev,
-      aiProviders: [...prev.aiProviders, newProf],
-    }));
-    setEditingAiId(id);
-    setFetchModelsMsg(null);
-  };
+  const usedProviderTypes = Object.entries(PROVIDER_CATALOG).filter(([type]) =>
+    draft.aiProviders.some((p) => p.providerType === type),
+  );
 
-  const handleDuplicateAiProvider = (prof: AIProviderProfile) => {
-    const id = `ai-${Date.now()}`;
-    const copy: AIProviderProfile = {
-      ...structuredClone(prof),
-      id,
-      name: `${prof.name} (Copy)`,
-    };
-    setDraft((prev) => ({
-      ...prev,
-      aiProviders: [...prev.aiProviders, copy],
-    }));
-    setEditingAiId(id);
-  };
-
-  const handleDeleteAiProvider = (id: string) => {
-    if (draft.aiProviders.length <= 1) return;
-    const remaining = draft.aiProviders.filter((p) => p.id !== id);
-    setDraft((prev) => ({
-      ...prev,
-      aiProviders: remaining,
-      activeAiProviderId:
-        prev.activeAiProviderId === id ? remaining[0].id : prev.activeAiProviderId,
-    }));
-    if (editingAiId === id) {
-      setEditingAiId(remaining[0].id);
-    }
-  };
-
-  const handleFetchModels = async (overrideProfile?: AIProviderProfile) => {
-    const target = overrideProfile || editingAi;
-    if (!target) return;
-    setFetchingModels(true);
-    setFetchModelsMsg(null);
-    try {
-      const res = await fetch('/api/ai/fetch-models', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          providerType: target.providerType,
-          apiKey: target.apiKey,
-          baseUrl: target.baseUrl,
-          customHeaders: target.customHeaders,
-        }),
-      });
-      const data = (await res.json()) as {
-        models: string[];
-        source: 'live' | 'fallback';
-        message: string;
+  const handleSaveProviderProfile = (profile: AIProviderProfile) => {
+    setDraft((prev) => {
+      const exists = prev.aiProviders.some((p) => p.id === profile.id);
+      const nextProviders = exists
+        ? prev.aiProviders.map((p) => (p.id === profile.id ? profile : p))
+        : [...prev.aiProviders, profile];
+      return {
+        ...prev,
+        aiProviders: nextProviders,
+        activeAiProviderId: exists ? prev.activeAiProviderId : profile.id,
       };
-      const models = Array.isArray(data.models) ? data.models : [];
-      updateEditingAi({
-        availableModels: models,
-        model: target.model && models.includes(target.model) ? target.model : models[0] || target.model,
-      });
-      setFetchModelsMsg(data.message);
-    } catch {
-      setFetchModelsMsg('Failed to contact model fetcher.');
-    } finally {
-      setFetchingModels(false);
-    }
+    });
+    setProviderDialog(null);
+  };
+
+  const handleActivateProvider = (id: string) => {
+    setDraft((prev) => ({ ...prev, activeAiProviderId: id }));
+  };
+
+  const handleDeleteProvider = (id: string) => {
+    if (draft.aiProviders.length <= 1) return;
+    setDraft((prev) => {
+      const remaining = prev.aiProviders.filter((p) => p.id !== id);
+      return {
+        ...prev,
+        aiProviders: remaining,
+        activeAiProviderId:
+          prev.activeAiProviderId === id ? remaining[0].id : prev.activeAiProviderId,
+      };
+    });
   };
 
   // --- Candidate Preset Helpers ---
@@ -375,10 +574,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Settings & Presets</h2>
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">Settings & Presets</h2>
           <p className="text-xs text-slate-500">
-            Add unlimited AI Providers (with live model fetching & custom APIs), Job Platform keys,
-            Candidate Presets, and Auto-Prompts.
+            Manage AI providers (Curiousity-style catalog), real job platform APIs, candidate
+            presets, and auto-prompts.
           </p>
         </div>
 
@@ -386,10 +585,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           type="button"
           disabled={saving}
           onClick={() => handleSave()}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
         >
           {savedToast ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-          {savedToast ? 'Saved!' : saving ? 'Saving...' : 'Save All Settings'}
+          {savedToast ? 'Saved!' : saving ? 'Saving...' : 'Save Settings'}
         </button>
       </div>
 
@@ -428,330 +627,210 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6">
         {tab === 'ai' && (
-          <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[290px_1fr]">
-            {/* Left column: Unlimited AI Providers list */}
-            <div className="space-y-3">
+          <div className="mx-auto max-w-4xl space-y-6">
+            {/* Heading + Add Provider Button (Curiousity layout) */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
+                  WORKSPACE / AI
+                </div>
+                <h3 className="text-xl font-bold tracking-tight text-slate-900">AI Providers</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Add your own API keys and models from OpenAI, Anthropic, Gemini, OpenRouter,
+                  Groq, DeepSeek, Mistral, xAI, Ollama, LM Studio, or any custom endpoint.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={handleAddAiProvider}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/70 px-4 py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                onClick={() => setProviderDialog('new')}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
               >
                 <Plus className="h-4 w-4" />
-                Add AI Provider / Custom API
+                Add provider
               </button>
+            </div>
 
-              <div className="space-y-2">
-                {draft.aiProviders.map((prof) => {
-                  const isEditing = editingAi?.id === prof.id;
-                  const isActive = draft.activeAiProviderId === prof.id;
-
-                  return (
-                    <div
-                      key={prof.id}
-                      onClick={() => {
-                        setEditingAiId(prof.id);
-                        setFetchModelsMsg(null);
-                      }}
-                      className={`cursor-pointer rounded-xl border p-3 transition ${
-                        isEditing
-                          ? 'border-indigo-500 bg-white shadow-sm ring-1 ring-indigo-200'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-bold text-slate-900">
-                            {prof.name || 'Unnamed Provider'}
-                          </div>
-                          <div className="truncate text-[11px] text-slate-500">
-                            {prof.providerType} · {prof.model || 'No model'}
-                          </div>
-                        </div>
-                        {isActive && (
-                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            Active
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+            {/* Active Provider Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50/90 to-white p-5 shadow-sm">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">
+                    YOUR ACTIVE AI MODEL
+                  </div>
+                  <div className="mt-0.5 text-base font-bold text-slate-900">
+                    {activeProvider?.name || 'Local Smart Engine'}
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {activeProvider?.providerType === 'smart-builtin'
+                      ? 'Local parsing and matching engine. No API key required.'
+                      : `${PROVIDER_CATALOG[activeProvider.providerType]?.name || activeProvider.providerType} · ${activeProvider.model || 'Default model'}`}
+                  </p>
+                </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Default AI Mode in Chat
-                </label>
+              <div className="flex items-center gap-2">
                 <select
                   value={draft.defaultAiMode}
                   onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      defaultAiMode: e.target.value as AIMode,
-                    }))
+                    setDraft((p) => ({ ...p, defaultAiMode: e.target.value as AIMode }))
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none"
                 >
-                  <option value="ai-research">AI Job Research + API Search</option>
-                  <option value="standard">Standard Match (APIs + Smart Index)</option>
-                  <option value="ats-coach">Strict ATS Coach</option>
+                  <option value="ai-research">Default Mode: AI Research</option>
+                  <option value="standard">Default Mode: Standard</option>
+                  <option value="ats-coach">Default Mode: ATS Coach</option>
                 </select>
+                {activeProvider?.providerType !== 'smart-builtin' && (
+                  <button
+                    type="button"
+                    onClick={() => handleActivateProvider('ai-smart-builtin')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                    Use local engine
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Right column: Cline-style AI Provider & Model Fetcher Editor */}
-            {editingAi && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      {editingAi.name || 'AI Provider Configuration'}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Cline-style provider setup: choose any provider or custom OpenAI-compatible
-                      Base URL, enter API key, and fetch live models.
-                    </p>
-                  </div>
+            {/* Section Title + Search/Filter Toolbar */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-slate-900">Your provider profiles</h4>
+                <span className="text-xs text-slate-500">{draft.aiProviders.length} saved</span>
+              </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const updated = { ...draft, activeAiProviderId: editingAi.id };
-                        setDraft(updated);
-                        handleSave(updated);
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                        draft.activeAiProviderId === editingAi.id
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      {draft.activeAiProviderId === editingAi.id
-                        ? 'Active Provider'
-                        : 'Set Active'}
-                    </button>
+              <div className="flex flex-wrap gap-2">
+                <label className="relative flex-1 min-w-[220px]">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="search"
+                    value={providerSearch}
+                    onChange={(e) => setProviderSearch(e.target.value)}
+                    placeholder="Search profiles, models or endpoints…"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                <select
+                  value={providerFilter}
+                  onChange={(e) => setProviderFilter(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">All providers</option>
+                  {usedProviderTypes.map(([key, val]) => (
+                    <option key={key} value={key}>
+                      {val.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDuplicateAiProvider(editingAi)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                      title="Duplicate provider"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-
-                    {draft.aiProviders.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAiProvider(editingAi.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
-                        title="Delete provider"
+              {/* Profiles List */}
+              <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                {filteredProviders.length > 0 ? (
+                  filteredProviders.map((prof) => {
+                    const isActive = prof.id === draft.activeAiProviderId;
+                    const catalogEntry = PROVIDER_CATALOG[prof.providerType];
+                    return (
+                      <div
+                        key={prof.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-slate-50/70"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+                            <Cpu className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-bold text-slate-900">
+                              {prof.name}
+                            </div>
+                            <div className="truncate text-xs text-slate-500">
+                              {catalogEntry?.name || prof.providerType} ·{' '}
+                              <span className="font-mono">{prof.model || 'No model selected'}</span>
+                              {prof.apiKey ? ' · Key saved' : ''}
+                            </div>
+                          </div>
+                        </div>
 
-                <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Profile Name
-                    </label>
-                    <input
-                      type="text"
-                      value={editingAi.name}
-                      onChange={(e) => updateEditingAi({ name: e.target.value })}
-                      placeholder="e.g. My OpenRouter / Custom Cline API"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      API Provider Type
-                    </label>
-                    <select
-                      value={editingAi.providerType}
-                      onChange={(e) => {
-                        const providerType = e.target.value as AIProviderType;
-                        const def = PROVIDER_DEFAULTS[providerType];
-                        updateEditingAi({
-                          providerType,
-                          baseUrl: def.baseUrl,
-                          model: def.defaultModel,
-                          availableModels: def.models,
-                        });
-                        setFetchModelsMsg(null);
-                      }}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                    >
-                      {Object.entries(PROVIDER_DEFAULTS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {editingAi.providerType !== 'smart-builtin' && (
-                    <>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          API Key
-                        </label>
-                        <div className="flex gap-2">
-                          <div className="relative flex-1">
-                            <input
-                              type={showAIKey ? 'text' : 'password'}
-                              placeholder="Paste API key (sk-..., AIza..., or custom token)..."
-                              value={editingAi.apiKey}
-                              onChange={(e) => updateEditingAi({ apiKey: e.target.value })}
-                              className="w-full rounded-xl border border-slate-200 py-2 pl-3 pr-10 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                            />
+                        <div className="flex items-center gap-2">
+                          {isActive ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                              Default
+                            </span>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => setShowAIKey((s) => !s)}
-                              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                              onClick={() => handleActivateProvider(prof.id)}
+                              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
                             >
-                              {showAIKey ? (
-                                <EyeOff className="h-4 w-4" />
-                              ) : (
-                                <Eye className="h-4 w-4" />
-                              )}
+                              Use model
                             </button>
-                          </div>
+                          )}
 
                           <button
                             type="button"
-                            disabled={fetchingModels}
-                            onClick={() => handleFetchModels()}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60"
+                            onClick={() => setProviderDialog(prof)}
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
-                            {fetchingModels ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <RefreshCw className="h-3.5 w-3.5" />
-                            )}
-                            Fetch Models
+                            Edit
                           </button>
+
+                          {draft.aiProviders.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProvider(prof.id)}
+                              className="rounded-xl p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              title="Remove provider"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
-
-                      {(editingAi.providerType === 'openai' ||
-                        editingAi.providerType === 'openrouter' ||
-                        editingAi.providerType === 'deepseek' ||
-                        editingAi.providerType === 'groq' ||
-                        editingAi.providerType === 'ollama' ||
-                        editingAi.providerType === 'openai-compatible') && (
-                        <div className="sm:col-span-2">
-                          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                            Base URL (OpenAI-Compatible Endpoint)
-                          </label>
-                          <input
-                            type="text"
-                            value={editingAi.baseUrl}
-                            placeholder="https://api.openai.com/v1 or http://localhost:11434/v1"
-                            onChange={(e) => updateEditingAi({ baseUrl: e.target.value })}
-                            className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {/* Fetched Models Dropdown + Custom Model ID */}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Select Model ({editingAi.availableModels?.length || 0} available)
-                    </label>
-                    <select
-                      value={
-                        editingAi.availableModels?.includes(editingAi.model)
-                          ? editingAi.model
-                          : ''
-                      }
-                      disabled={editingAi.providerType === 'smart-builtin'}
-                      onChange={(e) => {
-                        if (e.target.value) updateEditingAi({ model: e.target.value });
+                    );
+                  })
+                ) : (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    No matching provider profiles.{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProviderSearch('');
+                        setProviderFilter('');
                       }}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+                      className="font-semibold text-indigo-600 hover:underline"
                     >
-                      <option value="">-- Choose fetched model --</option>
-                      {(editingAi.availableModels || []).map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                      Reset filters
+                    </button>
                   </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Model ID (editable / custom)
-                    </label>
-                    <input
-                      type="text"
-                      value={editingAi.model}
-                      disabled={editingAi.providerType === 'smart-builtin'}
-                      placeholder="e.g. gpt-4o-mini or custom/model-id"
-                      onChange={(e) => updateEditingAi({ model: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
-                    />
-                  </div>
-
-                  {fetchModelsMsg && (
-                    <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-900">
-                      {fetchModelsMsg}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Temperature ({editingAi.temperature})
-                    </label>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.1"
-                      value={editingAi.temperature}
-                      onChange={(e) =>
-                        updateEditingAi({ temperature: Number(e.target.value) })
-                      }
-                      className="w-full accent-indigo-600"
-                    />
-                  </div>
-
-                  {editingAi.providerType !== 'smart-builtin' && (
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                        Custom Headers JSON (Optional, Cline-style)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder='{"HTTP-Referer": "https://myapp.local"}'
-                        value={editingAi.customHeaders || ''}
-                        onChange={(e) => updateEditingAi({ customHeaders: e.target.value })}
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-                      />
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
+            </div>
+
+            {providerDialog && (
+              <ProviderModal
+                existing={providerDialog === 'new' ? null : providerDialog}
+                onClose={() => setProviderDialog(null)}
+                onSaveProfile={handleSaveProviderProfile}
+              />
             )}
           </div>
         )}
 
         {tab === 'platforms' && (
-          <div className="mx-auto max-w-4xl space-y-4">
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 text-xs text-indigo-900">
-              <strong>How Job Platform APIs work:</strong> Enable any platforms below and add their
-              API keys. When you search for jobs in Chat, the AI queries all enabled platforms in
-              parallel, combines them with <strong>AI Job Research</strong> (when enabled), ranks
-              every job against your CV, and supplements with the Smart Job Index if offline.
+          <div className="mx-auto max-w-5xl space-y-4">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs leading-relaxed text-emerald-950">
+              <strong>100% Real Online Job Platforms:</strong> Public feeds (<strong>Remotive</strong>,{' '}
+              <strong>Arbeitnow</strong>, <strong>RemoteOK</strong>, <strong>The Muse</strong>) work
+              immediately with zero API key. Add API keys below for{' '}
+              <strong>JSearch (LinkedIn/Indeed/Glassdoor)</strong>,{' '}
+              <strong>SerpAPI (Google Jobs)</strong>, <strong>Serper.dev (Google Search)</strong>,{' '}
+              <strong>Tavily</strong>, <strong>Adzuna</strong>, or <strong>Jooble</strong> to unlock
+              even more live listings. No fake/dummy jobs are ever injected.
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -771,6 +850,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="flex items-center gap-2">
                           <Briefcase className="h-4 w-4 text-indigo-600" />
                           <h4 className="text-sm font-bold text-slate-900">{platform.name}</h4>
+                          {!platform.requiresKey && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Free / No Key
+                            </span>
+                          )}
                         </div>
                         <p className="mt-1 text-xs text-slate-500">{platform.description}</p>
                       </div>

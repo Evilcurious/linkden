@@ -9,7 +9,7 @@ import {
 export const DEFAULT_AI_PROVIDERS: AIProviderProfile[] = [
   {
     id: 'ai-smart-builtin',
-    name: 'Built-in Smart Engine (Local)',
+    name: 'Local Smart Engine',
     providerType: 'smart-builtin',
     apiKey: '',
     baseUrl: '',
@@ -31,7 +31,7 @@ export const DEFAULT_AI_PROVIDERS: AIProviderProfile[] = [
   },
   {
     id: 'ai-openrouter-default',
-    name: 'OpenRouter (All Models)',
+    name: 'OpenRouter',
     providerType: 'openrouter',
     apiKey: '',
     baseUrl: 'https://openrouter.ai/api/v1',
@@ -50,14 +50,51 @@ export const DEFAULT_AI_PROVIDERS: AIProviderProfile[] = [
 export const DEFAULT_JOB_PLATFORMS: JobPlatformConfig[] = [
   {
     id: 'jsearch',
-    name: 'JSearch (RapidAPI)',
+    name: 'JSearch (LinkedIn, Indeed, Glassdoor)',
     enabled: false,
     requiresKey: true,
     apiKey: '',
     secondaryKey: 'jsearch.p.rapidapi.com',
     endpointUrl: 'https://jsearch.p.rapidapi.com/search',
     region: 'us',
-    description: 'Aggregates LinkedIn, Indeed, Glassdoor & ZipRecruiter jobs via RapidAPI key.',
+    description:
+      'Real LinkedIn, Indeed, Glassdoor & ZipRecruiter job listings via RapidAPI key.',
+  },
+  {
+    id: 'serpapi',
+    name: 'SerpAPI (Google Jobs)',
+    enabled: false,
+    requiresKey: true,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://serpapi.com/search.json',
+    region: 'United States',
+    description:
+      'Real Google Jobs results aggregating LinkedIn, Greenhouse, Lever & company boards.',
+  },
+  {
+    id: 'serper',
+    name: 'Serper.dev (Google Search Jobs)',
+    enabled: false,
+    requiresKey: true,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://google.serper.dev/search',
+    region: 'us',
+    description:
+      'Real Google Search API querying LinkedIn, Greenhouse, Lever & Indeed job pages.',
+  },
+  {
+    id: 'tavily',
+    name: 'Tavily AI Job Search',
+    enabled: false,
+    requiresKey: true,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://api.tavily.com/search',
+    region: 'Global',
+    description:
+      'AI-powered real web search for live open positions across LinkedIn & company career sites.',
   },
   {
     id: 'adzuna',
@@ -69,17 +106,6 @@ export const DEFAULT_JOB_PLATFORMS: JobPlatformConfig[] = [
     endpointUrl: 'https://api.adzuna.com/v1/api/jobs',
     region: 'us',
     description: 'Requires Adzuna App Key (Primary) and App ID (Secondary Key).',
-  },
-  {
-    id: 'serpapi',
-    name: 'SerpAPI (Google Jobs)',
-    enabled: false,
-    requiresKey: true,
-    apiKey: '',
-    secondaryKey: '',
-    endpointUrl: 'https://serpapi.com/search.json',
-    region: 'United States',
-    description: 'Searches Google Jobs listings worldwide with a SerpAPI key.',
   },
   {
     id: 'jooble',
@@ -94,14 +120,47 @@ export const DEFAULT_JOB_PLATFORMS: JobPlatformConfig[] = [
   },
   {
     id: 'remotive',
-    name: 'Remotive (Public Remote Jobs)',
+    name: 'Remotive (Live Remote Jobs)',
     enabled: true,
     requiresKey: false,
     apiKey: '',
     secondaryKey: '',
     endpointUrl: 'https://remotive.com/api/remote-jobs',
     region: 'Remote',
-    description: 'Public remote tech & product jobs feed (no API key required).',
+    description: 'Real public remote tech, product, data & marketing jobs (no key required).',
+  },
+  {
+    id: 'arbeitnow',
+    name: 'Arbeitnow (Live Tech & Remote)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://www.arbeitnow.com/api/job-board-api',
+    region: 'Global / Remote',
+    description: 'Real live job board feed with direct apply URLs (no key required).',
+  },
+  {
+    id: 'remoteok',
+    name: 'RemoteOK (Live Remote Feed)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://remoteok.com/api',
+    region: 'Remote',
+    description: 'Real live remote job listings from RemoteOK (no key required).',
+  },
+  {
+    id: 'themuse',
+    name: 'The Muse (Live Company Jobs)',
+    enabled: true,
+    requiresKey: false,
+    apiKey: '',
+    secondaryKey: '',
+    endpointUrl: 'https://www.themuse.com/api/public/jobs',
+    region: 'Global',
+    description: 'Real public company career postings from The Muse (no key required).',
   },
   {
     id: 'custom',
@@ -205,10 +264,10 @@ export const DEFAULT_AUTO_PROMPTS: AutoPromptPreset[] = [
   {
     id: 'jobs',
     label: 'Jobs',
-    badge: 'Auto CV + Best Jobs',
+    badge: 'Auto CV + Real Jobs',
     description:
-      'Inserts the complete CV creation, job search, suitability ranking & export prompt—just add your CV details.',
-    promptTemplate: `Create an ATS-friendly professional CV from my candidate details below, search all configured job platforms and run AI job research for matching roles, tell me which job is best suited for me with clear match scores and reasoning, and prepare the results in Excel, JSON, and Word formats.
+      'Inserts the complete CV creation, real online job search, suitability ranking & export prompt—just add your CV details.',
+    promptTemplate: `Create an ATS-friendly professional CV from my candidate details below, search all real online job platforms (and run AI job research) for matching open roles, tell me which job is best suited for me with match scores and reasoning, and prepare the results in Excel, JSON, and Word formats.
 
 My CV Details:
 - Name: 
@@ -223,9 +282,9 @@ My CV Details:
   {
     id: 'find-jobs-only',
     label: 'Find Best Jobs',
-    badge: 'Match & Rank',
-    description: 'Search platforms & AI research for jobs matching the details or current CV.',
-    promptTemplate: `Search my configured job platforms and research the best suited jobs for my profile below. Rank them by match score, explain which job fits me best and why, and make them downloadable in Excel, JSON, and Word formats.
+    badge: 'Live Search',
+    description: 'Search real online job platforms for roles matching your details or CV.',
+    promptTemplate: `Search all enabled real job platforms and Google/LinkedIn job feeds for the best suited jobs for my profile below. Rank them by match score, explain which job fits me best and why, and make them downloadable in Excel, JSON, and Word formats.
 
 Candidate Summary / Role & Skills:
 `,

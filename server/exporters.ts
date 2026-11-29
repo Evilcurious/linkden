@@ -38,11 +38,9 @@ export function buildExcelBuffer(bundle: ExportBundle): Buffer {
           Salary: job.salary,
           Platform: job.platform,
           'Data Source':
-            job.sourceMode === 'live-api'
-              ? 'Live API'
-              : job.sourceMode === 'ai-research'
-                ? 'AI Job Research'
-                : 'Smart Job Index',
+            job.sourceMode === 'web-search'
+              ? 'Google / Web Search'
+              : 'Live Job API',
           'Matched Skills': job.matchedSkills.join(', '),
           'Missing Skills': job.missingSkills.join(', '),
           'Why This Job Suits You': job.matchReason,

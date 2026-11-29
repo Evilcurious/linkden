@@ -1,13 +1,6 @@
-export type AIProviderType =
-  | 'smart-builtin'
-  | 'openai'
-  | 'anthropic'
-  | 'gemini'
-  | 'openrouter'
-  | 'deepseek'
-  | 'groq'
-  | 'ollama'
-  | 'openai-compatible';
+import type { AIProviderType } from './providers.js';
+
+export type { AIProviderType };
 
 export type AIMode = 'standard' | 'ai-research' | 'ats-coach';
 
@@ -20,7 +13,7 @@ export interface AIProviderProfile {
   model: string;
   availableModels: string[];
   temperature: number;
-  customHeaders?: string; // JSON string of optional headers e.g. {"HTTP-Referer": "..."}
+  customHeaders?: string;
 }
 
 export interface AISettings {
@@ -33,10 +26,15 @@ export interface AISettings {
 
 export type JobPlatformId =
   | 'jsearch'
-  | 'adzuna'
   | 'serpapi'
+  | 'serper'
+  | 'tavily'
+  | 'adzuna'
   | 'jooble'
   | 'remotive'
+  | 'arbeitnow'
+  | 'remoteok'
+  | 'themuse'
   | 'custom';
 
 export interface JobPlatformConfig {
@@ -83,7 +81,7 @@ export interface AutoPromptPreset {
 }
 
 export interface AppSettings {
-  ai: AISettings; // kept synced with active provider for compatibility
+  ai: AISettings;
   aiProviders: AIProviderProfile[];
   activeAiProviderId: string;
   defaultAiMode: AIMode;
@@ -131,7 +129,7 @@ export interface MatchedJob {
   workType: string;
   salary: string;
   platform: string;
-  sourceMode: 'live-api' | 'ai-research' | 'smart-index';
+  sourceMode: 'live-api' | 'web-search';
   applyUrl: string;
   postedAt: string;
   description: string;
@@ -160,9 +158,16 @@ export interface ApplyKit {
   tips: string[];
 }
 
+export interface DirectBoardLink {
+  label: string;
+  platform: string;
+  url: string;
+}
+
 export interface AIResearchBrief {
   targetCompanies: string[];
   booleanSearchQueries: string[];
+  directBoardLinks: DirectBoardLink[];
   marketSalaryRange: string;
   strategyTip: string;
 }
@@ -170,10 +175,10 @@ export interface AIResearchBrief {
 export interface SearchMeta {
   platformsQueried: string[];
   liveResultsCount: number;
-  aiResearchCount: number;
-  smartIndexCount: number;
+  webSearchCount: number;
   aiModeUsed: AIMode;
   providerUsed: string;
+  platformErrors?: string[];
   researchBrief?: AIResearchBrief;
   notes?: string;
 }

@@ -255,6 +255,10 @@ async function startServer() {
           intent === 'cv_and_jobs' || intent === 'jobs_only'
             ? searchMeta?.researchBrief
             : undefined,
+        platformErrors:
+          intent === 'cv_and_jobs' || intent === 'jobs_only'
+            ? searchMeta?.platformErrors
+            : undefined,
         provider,
         aiMode,
         aiError,

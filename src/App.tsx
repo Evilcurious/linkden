@@ -466,7 +466,8 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  {session.latestJobs.length > 0 && (
+                  {(session.latestJobs.length > 0 ||
+                    session.latestSearchMeta?.researchBrief) && (
                     <JobResultsCard
                       jobs={session.latestJobs}
                       bestJobId={session.bestJobId}
