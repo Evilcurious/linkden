@@ -4,14 +4,23 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
+  AIMode,
+  AIProviderType,
   AppSettings,
   ChatMessage,
   GeneratedCV,
   MatchedJob,
 } from '../shared/types.js';
-import { loadSession, loadSettings, saveSession, saveSettings } from './storage.js';
+import {
+  getActiveAIProvider,
+  loadSession,
+  loadSettings,
+  saveSession,
+  saveSettings,
+} from './storage.js';
 import {
   detectUserIntent,
+  fetchModelsForProvider,
   generateApplyKitForJob,
   generateChatNarrative,
   generateCVFromInput,
@@ -41,6 +50,30 @@ async function startServer() {
     res.json(saved);
   });
 
+  app.post('/api/ai/fetch-models', async (req, res) => {
+    try {
+      const { providerType, apiKey, baseUrl, customHeaders } = req.body as {
+        providerType: AIProviderType;
+        apiKey: string;
+        baseUrl: string;
+        customHeaders?: string;
+      };
+      const result = await fetchModelsForProvider({
+        providerType,
+        apiKey: apiKey || '',
+        baseUrl: baseUrl || '',
+        customHeaders,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        models: [],
+        source: 'fallback',
+        message: err instanceof Error ? err.message : 'Failed to fetch models',
+      });
+    }
+  });
+
   app.get('/api/session', (_req, res) => {
     res.json(loadSession());
   });
@@ -63,10 +96,14 @@ async function startServer() {
         message,
         activeCandidatePresetId,
         targetJobId,
+        aiMode: requestedAiMode,
+        aiProviderId,
       } = req.body as {
         message: string;
         activeCandidatePresetId?: string | null;
         targetJobId?: string;
+        aiMode?: AIMode;
+        aiProviderId?: string;
       };
 
       if (!message || !message.trim()) {
@@ -84,11 +121,20 @@ async function startServer() {
       const activePreset =
         settings.candidatePresets.find((p) => p.id === presetId) || null;
 
+      const provider =
+        (aiProviderId
+          ? settings.aiProviders.find((p) => p.id === aiProviderId)
+          : undefined) || getActiveAIProvider(settings);
+
+      const aiMode: AIMode = requestedAiMode || settings.defaultAiMode || 'ai-research';
+
       const userMsg: ChatMessage = {
         id: `msg-${Date.now()}-u`,
         role: 'user',
         content: message.trim(),
         timestamp: new Date().toISOString(),
+        aiMode,
+        providerName: provider.name,
       };
 
       const intent = detectUserIntent(message);
@@ -103,7 +149,8 @@ async function startServer() {
           userText: message,
           preset: activePreset,
           existingCV: session.latestCV,
-          ai: settings.ai,
+          provider,
+          aiMode,
         });
         cv = cvResult.cv;
       }
@@ -114,13 +161,16 @@ async function startServer() {
             userText: message,
             preset: activePreset,
             existingCV: null,
-            ai: settings.ai,
+            provider,
+            aiMode,
           });
           cv = cvResult.cv;
         }
         const searchResult = await searchAndMatchJobs({
           cv,
           platforms: settings.jobPlatforms,
+          provider,
+          aiMode,
           queryHint: cv.headline,
           locationHint: cv.location,
         });
@@ -135,12 +185,12 @@ async function startServer() {
             userText: message,
             preset: activePreset,
             existingCV: null,
-            ai: settings.ai,
+            provider,
+            aiMode,
           });
           cv = cvResult.cv;
         }
 
-        // Locate the job the user wants to apply for
         const lowerMsg = message.toLowerCase();
         let chosenJob =
           (targetJobId ? jobs.find((j) => j.id === targetJobId) : undefined) ||
@@ -155,6 +205,8 @@ async function startServer() {
           const searchResult = await searchAndMatchJobs({
             cv,
             platforms: settings.jobPlatforms,
+            provider,
+            aiMode,
             queryHint: message,
             locationHint: cv.location,
           });
@@ -169,7 +221,7 @@ async function startServer() {
             cv,
             job: chosenJob,
             preset: activePreset,
-            ai: settings.ai,
+            provider,
           });
           applyKit = kitRes.applyKit;
         }
@@ -181,7 +233,12 @@ async function startServer() {
         cv,
         jobs: intent === 'cv_and_jobs' || intent === 'jobs_only' ? jobs : undefined,
         applyKit: intent === 'apply' ? applyKit : undefined,
-        ai: settings.ai,
+        researchBrief:
+          intent === 'cv_and_jobs' || intent === 'jobs_only'
+            ? searchMeta?.researchBrief
+            : undefined,
+        provider,
+        aiMode,
       });
 
       const assistantMsg: ChatMessage = {
@@ -189,6 +246,8 @@ async function startServer() {
         role: 'assistant',
         content: narrative,
         timestamp: new Date().toISOString(),
+        aiMode,
+        providerName: provider.name,
         cv:
           intent === 'cv_and_jobs' || intent === 'cv_only'
             ? cv || undefined
@@ -227,10 +286,11 @@ async function startServer() {
 
   app.post('/api/apply-kit', async (req, res) => {
     try {
-      const { jobId, job, activeCandidatePresetId } = req.body as {
+      const { jobId, job, activeCandidatePresetId, aiProviderId } = req.body as {
         jobId?: string;
         job?: MatchedJob;
         activeCandidatePresetId?: string | null;
+        aiProviderId?: string;
       };
 
       const settings = loadSettings();
@@ -243,13 +303,19 @@ async function startServer() {
       const activePreset =
         settings.candidatePresets.find((p) => p.id === presetId) || null;
 
+      const provider =
+        (aiProviderId
+          ? settings.aiProviders.find((p) => p.id === aiProviderId)
+          : undefined) || getActiveAIProvider(settings);
+
       let cv = session.latestCV;
       if (!cv) {
         const cvRes = await generateCVFromInput({
           userText: '',
           preset: activePreset,
           existingCV: null,
-          ai: settings.ai,
+          provider,
+          aiMode: settings.defaultAiMode,
         });
         cv = cvRes.cv;
       }
@@ -268,7 +334,7 @@ async function startServer() {
         cv,
         job: targetJob,
         preset: activePreset,
-        ai: settings.ai,
+        provider,
       });
 
       const userMsg: ChatMessage = {

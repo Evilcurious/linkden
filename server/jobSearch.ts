@@ -1,9 +1,13 @@
 import {
+  AIMode,
+  AIProviderProfile,
+  AIResearchBrief,
   GeneratedCV,
   JobPlatformConfig,
   MatchedJob,
   SearchMeta,
 } from '../shared/types.js';
+import { researchJobsWithAI } from './aiClient.js';
 
 interface RawJob {
   id: string;
@@ -13,7 +17,7 @@ interface RawJob {
   workType: string;
   salary: string;
   platform: string;
-  sourceMode: 'live-api' | 'smart-index';
+  sourceMode: 'live-api' | 'ai-research' | 'smart-index';
   applyUrl: string;
   postedAt: string;
   description: string;
@@ -474,7 +478,6 @@ function scoreJobAgainstCV(job: RawJob, cv: GeneratedCV, preferenceHint = ''): M
     }
   }
 
-  // Title keyword alignment
   const titleWords = job.title
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -483,10 +486,8 @@ function scoreJobAgainstCV(job: RawJob, cv: GeneratedCV, preferenceHint = ''): M
   const titleMatches = titleWords.filter((w) => cvTextBlob.includes(w)).length;
   const titleRatio = titleWords.length > 0 ? titleMatches / titleWords.length : 0.4;
 
-  // Skill ratio
   const skillRatio = reqSkills.length > 0 ? matchedSkills.length / reqSkills.length : 0.5;
 
-  // Work preference / location bonus
   let prefBonus = 4;
   const prefLower = `${cv.location} ${preferenceHint}`.toLowerCase();
   if (prefLower.includes('remote') && job.workType.toLowerCase().includes('remote')) {
@@ -526,16 +527,30 @@ function scoreJobAgainstCV(job: RawJob, cv: GeneratedCV, preferenceHint = ''): M
 export async function searchAndMatchJobs(params: {
   cv: GeneratedCV;
   platforms: JobPlatformConfig[];
+  provider: AIProviderProfile;
+  aiMode: AIMode;
   queryHint?: string;
   locationHint?: string;
 }): Promise<{ jobs: MatchedJob[]; bestJobId: string | null; meta: SearchMeta }> {
-  const { cv, platforms, queryHint, locationHint } = params;
+  const { cv, platforms, provider, aiMode, queryHint, locationHint } = params;
   const query = (queryHint || cv.headline || cv.skills.slice(0, 3).join(' ') || 'Software Engineer').trim();
   const location = (locationHint || cv.location || '').trim();
 
   const enabledPlatforms = platforms.filter((p) => p.enabled);
-  const platformPromises = enabledPlatforms.map((p) => queryPlatform(p, query, location));
-  const results = await Promise.all(platformPromises);
+
+  const platformPromise = Promise.all(
+    enabledPlatforms.map((p) => queryPlatform(p, query, location)),
+  );
+
+  const aiResearchPromise: Promise<{
+    researchedJobs: MatchedJob[];
+    researchBrief?: AIResearchBrief;
+  }> =
+    aiMode === 'ai-research'
+      ? researchJobsWithAI({ cv, provider, queryHint: query })
+      : Promise.resolve({ researchedJobs: [], researchBrief: undefined });
+
+  const [results, aiResearch] = await Promise.all([platformPromise, aiResearchPromise]);
 
   const liveJobs: RawJob[] = [];
   const errors: string[] = [];
@@ -545,7 +560,6 @@ export async function searchAndMatchJobs(params: {
     if (r.error) errors.push(r.error);
   });
 
-  // Always evaluate Smart Job Index so the user gets rich ranked jobs even if external APIs are offline/unconfigured
   const combinedRaw: RawJob[] = [...liveJobs];
   const seenKeys = new Set(liveJobs.map((j) => `${j.title.toLowerCase()}::${j.company.toLowerCase()}`));
 
@@ -557,29 +571,46 @@ export async function searchAndMatchJobs(params: {
     }
   }
 
-  const scored = combinedRaw
-    .map((job) => scoreJobAgainstCV(job, cv, `${queryHint || ''} ${locationHint || ''}`))
-    .sort((a, b) => b.matchScore - a.matchScore)
-    .slice(0, 8);
+  const scoredStandard = combinedRaw.map((job) =>
+    scoreJobAgainstCV(job, cv, `${queryHint || ''} ${locationHint || ''}`),
+  );
 
-  const liveCount = scored.filter((j) => j.sourceMode === 'live-api').length;
-  const smartCount = scored.filter((j) => j.sourceMode === 'smart-index').length;
+  // Merge AI-Researched jobs when in AI Research mode
+  const allMatched: MatchedJob[] = [...aiResearch.researchedJobs];
+  for (const j of scoredStandard) {
+    const key = `${j.title.toLowerCase()}::${j.company.toLowerCase()}`;
+    if (!allMatched.some((m) => `${m.title.toLowerCase()}::${m.company.toLowerCase()}` === key)) {
+      allMatched.push(j);
+    }
+  }
+
+  const finalJobs = allMatched
+    .sort((a, b) => b.matchScore - a.matchScore)
+    .slice(0, 10);
+
+  const liveCount = finalJobs.filter((j) => j.sourceMode === 'live-api').length;
+  const aiResearchCount = finalJobs.filter((j) => j.sourceMode === 'ai-research').length;
+  const smartCount = finalJobs.filter((j) => j.sourceMode === 'smart-index').length;
 
   const meta: SearchMeta = {
     platformsQueried: enabledPlatforms.map((p) => p.name),
     liveResultsCount: liveCount,
+    aiResearchCount,
     smartIndexCount: smartCount,
+    aiModeUsed: aiMode,
+    providerUsed: provider.name,
+    researchBrief: aiResearch.researchBrief,
     notes:
       errors.length > 0
-        ? `Live API notice: ${errors.join(' | ')}. Supplemented with Smart Job Index.`
+        ? `Live API notice: ${errors.join(' | ')}. Supplemented with ${aiResearchCount > 0 ? 'AI Job Research & ' : ''}Smart Job Index.`
         : liveCount === 0
-          ? 'Showing matched roles from the Built-in Smart Job Index (add & enable Job Platform API keys in Settings for live external feeds).'
+          ? `${aiResearchCount > 0 ? 'AI Job Research + ' : ''}Smart Job Index active (enable/configure Job Platform API keys in Settings for external live feeds).`
           : undefined,
   };
 
   return {
-    jobs: scored,
-    bestJobId: scored[0]?.id ?? null,
+    jobs: finalJobs,
+    bestJobId: finalJobs[0]?.id ?? null,
     meta,
   };
 }

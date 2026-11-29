@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Sparkles,
   MapPin,
@@ -11,6 +11,9 @@ import {
   Send,
   CheckCircle2,
   AlertCircle,
+  Compass,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { MatchedJob, SearchMeta } from '../../shared/types';
 
@@ -31,16 +34,24 @@ export const JobResultsCard: React.FC<JobResultsCardProps> = ({
   onApply,
   onDownload,
 }) => {
+  const [copiedQueryIdx, setCopiedQueryIdx] = useState<number | null>(null);
+
   if (!jobs || jobs.length === 0) return null;
 
   const topId = bestJobId || jobs[0]?.id;
+
+  const copyQuery = (idx: number, q: string) => {
+    navigator.clipboard.writeText(q);
+    setCopiedQueryIdx(idx);
+    setTimeout(() => setCopiedQueryIdx(null), 1500);
+  };
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       {/* Header & Exports */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
               <Sparkles className="h-3 w-3" />
               {jobs.length} Matched Jobs Ranked
@@ -49,7 +60,10 @@ export const JobResultsCard: React.FC<JobResultsCardProps> = ({
               <span className="text-xs text-slate-500">
                 Sources:{' '}
                 {searchMeta.liveResultsCount > 0
-                  ? `${searchMeta.liveResultsCount} Live API + `
+                  ? `${searchMeta.liveResultsCount} Live API · `
+                  : ''}
+                {searchMeta.aiResearchCount > 0
+                  ? `${searchMeta.aiResearchCount} AI Research · `
                   : ''}
                 {searchMeta.smartIndexCount} Smart Index
               </span>
@@ -88,6 +102,68 @@ export const JobResultsCard: React.FC<JobResultsCardProps> = ({
         </div>
       </div>
 
+      {/* AI Job Research Brief (when AI Research Mode is active) */}
+      {searchMeta?.researchBrief && (
+        <div className="border-b border-violet-100 bg-violet-50/50 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
+              <Compass className="h-3.5 w-3.5 text-violet-600" />
+              AI Job Research Brief
+            </div>
+            <span className="text-[11px] font-medium text-violet-700">
+              Market Range: {searchMeta.researchBrief.marketSalaryRange}
+            </span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-semibold text-slate-700">Target Companies:</span>
+            {searchMeta.researchBrief.targetCompanies.map((c) => (
+              <span
+                key={c}
+                className="rounded-md bg-white px-2 py-0.5 font-medium text-violet-800 ring-1 ring-violet-200"
+              >
+                {c}
+              </span>
+            ))}
+          </div>
+
+          {searchMeta.researchBrief.booleanSearchQueries.length > 0 && (
+            <div className="mt-2.5 space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-700">
+                Ready-to-Use Search Queries (LinkedIn / Google / ATS Boards):
+              </div>
+              <div className="space-y-1">
+                {searchMeta.researchBrief.booleanSearchQueries.map((q, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-[11px] ring-1 ring-violet-200/80"
+                  >
+                    <code className="truncate font-mono text-slate-700">{q}</code>
+                    <button
+                      type="button"
+                      onClick={() => copyQuery(idx, q)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-semibold text-violet-700 hover:bg-violet-50"
+                    >
+                      {copiedQueryIdx === idx ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Jobs List */}
       <div className="divide-y divide-slate-100">
         {jobs.map((job, idx) => {
@@ -122,7 +198,15 @@ export const JobResultsCard: React.FC<JobResultsCardProps> = ({
                     >
                       {job.matchScore}% Match · {job.fitTier}
                     </span>
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        job.sourceMode === 'ai-research'
+                          ? 'bg-violet-100 text-violet-800'
+                          : job.sourceMode === 'live-api'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
                       {job.platform}
                     </span>
                   </div>
@@ -138,7 +222,7 @@ export const JobResultsCard: React.FC<JobResultsCardProps> = ({
                       <MapPin className="h-3.5 w-3.5 text-slate-400" />
                       {job.location} ({job.workType})
                     </span>
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                    <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
                       <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
                       {job.salary}
                     </span>

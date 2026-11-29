@@ -1,4 +1,51 @@
-import { AppSettings, AutoPromptPreset, CandidatePreset, JobPlatformConfig } from '../shared/types.js';
+import {
+  AIProviderProfile,
+  AppSettings,
+  AutoPromptPreset,
+  CandidatePreset,
+  JobPlatformConfig,
+} from '../shared/types.js';
+
+export const DEFAULT_AI_PROVIDERS: AIProviderProfile[] = [
+  {
+    id: 'ai-smart-builtin',
+    name: 'Built-in Smart Engine (Local)',
+    providerType: 'smart-builtin',
+    apiKey: '',
+    baseUrl: '',
+    model: 'smart-local-engine',
+    availableModels: ['smart-local-engine'],
+    temperature: 0.4,
+    customHeaders: '',
+  },
+  {
+    id: 'ai-openai-default',
+    name: 'OpenAI',
+    providerType: 'openai',
+    apiKey: '',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    availableModels: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
+    temperature: 0.4,
+    customHeaders: '',
+  },
+  {
+    id: 'ai-openrouter-default',
+    name: 'OpenRouter (All Models)',
+    providerType: 'openrouter',
+    apiKey: '',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'openai/gpt-4o-mini',
+    availableModels: [
+      'openai/gpt-4o-mini',
+      'anthropic/claude-3.5-sonnet',
+      'google/gemini-2.5-flash',
+      'deepseek/deepseek-chat',
+    ],
+    temperature: 0.4,
+    customHeaders: '',
+  },
+];
 
 export const DEFAULT_JOB_PLATFORMS: JobPlatformConfig[] = [
   {
@@ -161,7 +208,7 @@ export const DEFAULT_AUTO_PROMPTS: AutoPromptPreset[] = [
     badge: 'Auto CV + Best Jobs',
     description:
       'Inserts the complete CV creation, job search, suitability ranking & export prompt—just add your CV details.',
-    promptTemplate: `Create an ATS-friendly professional CV from my candidate details below, search all configured job platforms for matching roles, tell me which job is best suited for me with clear match scores and reasoning, and prepare the results in Excel, JSON, and Word formats.
+    promptTemplate: `Create an ATS-friendly professional CV from my candidate details below, search all configured job platforms and run AI job research for matching roles, tell me which job is best suited for me with clear match scores and reasoning, and prepare the results in Excel, JSON, and Word formats.
 
 My CV Details:
 - Name: 
@@ -177,8 +224,8 @@ My CV Details:
     id: 'find-jobs-only',
     label: 'Find Best Jobs',
     badge: 'Match & Rank',
-    description: 'Search platforms for jobs matching the details or current CV and highlight top picks.',
-    promptTemplate: `Search my configured job platforms and find the best suited jobs for my profile below. Rank them by match score, explain which job fits me best and why, and make them downloadable in Excel, JSON, and Word formats.
+    description: 'Search platforms & AI research for jobs matching the details or current CV.',
+    promptTemplate: `Search my configured job platforms and research the best suited jobs for my profile below. Rank them by match score, explain which job fits me best and why, and make them downloadable in Excel, JSON, and Word formats.
 
 Candidate Summary / Role & Skills:
 `,
@@ -209,10 +256,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ai: {
     provider: 'smart-builtin',
     apiKey: '',
-    model: 'gpt-4o-mini',
-    baseUrl: 'https://api.openai.com/v1',
+    model: 'smart-local-engine',
+    baseUrl: '',
     temperature: 0.4,
   },
+  aiProviders: DEFAULT_AI_PROVIDERS,
+  activeAiProviderId: DEFAULT_AI_PROVIDERS[0].id,
+  defaultAiMode: 'ai-research',
   jobPlatforms: DEFAULT_JOB_PLATFORMS,
   candidatePresets: DEFAULT_CANDIDATE_PRESETS,
   activeCandidatePresetId: DEFAULT_CANDIDATE_PRESETS[0].id,

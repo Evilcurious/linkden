@@ -7,7 +7,9 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Plus,
+  RefreshCw,
   Save,
   Sparkles,
   Trash2,
@@ -16,6 +18,8 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
+  AIMode,
+  AIProviderProfile,
   AIProviderType,
   AppSettings,
   AutoPromptPreset,
@@ -31,12 +35,69 @@ interface SettingsViewProps {
 
 type SettingsTab = 'ai' | 'platforms' | 'candidates' | 'autoprompts';
 
-const PROVIDER_MODELS: Record<AIProviderType, string[]> = {
-  'smart-builtin': ['smart-local-engine'],
-  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
-  anthropic: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
-  custom: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'meta-llama/llama-3.3-70b-instruct'],
+const PROVIDER_DEFAULTS: Record<
+  AIProviderType,
+  { label: string; baseUrl: string; defaultModel: string; models: string[] }
+> = {
+  'smart-builtin': {
+    label: 'Built-in Smart Engine (No API Key)',
+    baseUrl: '',
+    defaultModel: 'smart-local-engine',
+    models: ['smart-local-engine'],
+  },
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o3-mini'],
+  },
+  anthropic: {
+    label: 'Anthropic (Claude)',
+    baseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-3-5-sonnet-latest',
+    models: ['claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+  },
+  gemini: {
+    label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    models: [
+      'openai/gpt-4o-mini',
+      'anthropic/claude-3.5-sonnet',
+      'google/gemini-2.5-flash',
+      'deepseek/deepseek-chat',
+    ],
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+  },
+  groq: {
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+    models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  },
+  ollama: {
+    label: 'Ollama (Local)',
+    baseUrl: 'http://localhost:11434/v1',
+    defaultModel: 'llama3.2',
+    models: ['llama3.2', 'qwen2.5:14b', 'mistral'],
+  },
+  'openai-compatible': {
+    label: 'Custom API (OpenAI-Compatible / Cline Style)',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'custom-model',
+    models: ['custom-model'],
+  },
 };
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -48,7 +109,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+
+  // AI provider editor states
+  const [editingAiId, setEditingAiId] = useState<string>(
+    settings.activeAiProviderId || settings.aiProviders[0]?.id || '',
+  );
   const [showAIKey, setShowAIKey] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchModelsMsg, setFetchModelsMsg] = useState<string | null>(null);
+
+  // Platform & candidate states
   const [visiblePlatformKeys, setVisiblePlatformKeys] = useState<Record<string, boolean>>({});
   const [editingPresetId, setEditingPresetId] = useState<string>(
     settings.candidatePresets[0]?.id || '',
@@ -69,6 +139,104 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  // --- AI Provider Helpers ---
+  const editingAi =
+    draft.aiProviders.find((p) => p.id === editingAiId) || draft.aiProviders[0] || null;
+
+  const updateEditingAi = (patch: Partial<AIProviderProfile>) => {
+    if (!editingAi) return;
+    setDraft((prev) => ({
+      ...prev,
+      aiProviders: prev.aiProviders.map((p) =>
+        p.id === editingAi.id ? { ...p, ...patch } : p,
+      ),
+    }));
+  };
+
+  const handleAddAiProvider = () => {
+    const id = `ai-${Date.now()}`;
+    const newProf: AIProviderProfile = {
+      id,
+      name: `Custom Provider ${draft.aiProviders.length + 1}`,
+      providerType: 'openai-compatible',
+      apiKey: '',
+      baseUrl: 'https://api.openai.com/v1',
+      model: '',
+      availableModels: [],
+      temperature: 0.4,
+      customHeaders: '',
+    };
+    setDraft((prev) => ({
+      ...prev,
+      aiProviders: [...prev.aiProviders, newProf],
+    }));
+    setEditingAiId(id);
+    setFetchModelsMsg(null);
+  };
+
+  const handleDuplicateAiProvider = (prof: AIProviderProfile) => {
+    const id = `ai-${Date.now()}`;
+    const copy: AIProviderProfile = {
+      ...structuredClone(prof),
+      id,
+      name: `${prof.name} (Copy)`,
+    };
+    setDraft((prev) => ({
+      ...prev,
+      aiProviders: [...prev.aiProviders, copy],
+    }));
+    setEditingAiId(id);
+  };
+
+  const handleDeleteAiProvider = (id: string) => {
+    if (draft.aiProviders.length <= 1) return;
+    const remaining = draft.aiProviders.filter((p) => p.id !== id);
+    setDraft((prev) => ({
+      ...prev,
+      aiProviders: remaining,
+      activeAiProviderId:
+        prev.activeAiProviderId === id ? remaining[0].id : prev.activeAiProviderId,
+    }));
+    if (editingAiId === id) {
+      setEditingAiId(remaining[0].id);
+    }
+  };
+
+  const handleFetchModels = async (overrideProfile?: AIProviderProfile) => {
+    const target = overrideProfile || editingAi;
+    if (!target) return;
+    setFetchingModels(true);
+    setFetchModelsMsg(null);
+    try {
+      const res = await fetch('/api/ai/fetch-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerType: target.providerType,
+          apiKey: target.apiKey,
+          baseUrl: target.baseUrl,
+          customHeaders: target.customHeaders,
+        }),
+      });
+      const data = (await res.json()) as {
+        models: string[];
+        source: 'live' | 'fallback';
+        message: string;
+      };
+      const models = Array.isArray(data.models) ? data.models : [];
+      updateEditingAi({
+        availableModels: models,
+        model: target.model && models.includes(target.model) ? target.model : models[0] || target.model,
+      });
+      setFetchModelsMsg(data.message);
+    } catch {
+      setFetchModelsMsg('Failed to contact model fetcher.');
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  // --- Candidate Preset Helpers ---
   const selectPresetForEdit = (preset: CandidatePreset) => {
     setEditingPresetId(preset.id);
     setSkillsInput(preset.skills.join(', '));
@@ -155,7 +323,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const updatePlatform = (id: JobPlatformId, patch: Partial<AppSettings['jobPlatforms'][number]>) => {
+  const updatePlatform = (
+    id: JobPlatformId,
+    patch: Partial<AppSettings['jobPlatforms'][number]>,
+  ) => {
     setDraft((prev) => ({
       ...prev,
       jobPlatforms: prev.jobPlatforms.map((p) => (p.id === id ? { ...p, ...patch } : p)),
@@ -194,7 +365,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">Settings & Presets</h2>
           <p className="text-xs text-slate-500">
-            Configure your AI API key, Job Platform APIs, Candidate Presets, and Chat Auto-Prompts.
+            Add unlimited AI Providers (with live model fetching & custom APIs), Job Platform keys,
+            Candidate Presets, and Auto-Prompts.
           </p>
         </div>
 
@@ -212,7 +384,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Sub-navigation tabs */}
       <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-6 pt-2">
         {[
-          { id: 'ai', label: 'AI Provider & API Key', icon: Bot },
+          { id: 'ai', label: `AI Providers (${draft.aiProviders.length})`, icon: Bot },
           { id: 'platforms', label: 'Job Platform APIs', icon: KeyRound },
           {
             id: 'candidates',
@@ -244,145 +416,330 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6">
         {tab === 'ai' && (
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">AI Model & API Connection</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Connect your own OpenAI, Anthropic, Gemini, or OpenRouter/Custom API key. Leave on{' '}
-                    <strong>Built-in Smart Engine</strong> to test immediately without any key.
-                  </p>
-                </div>
-                <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-                  {draft.ai.provider === 'smart-builtin'
-                    ? 'Built-in Mode'
-                    : draft.ai.apiKey
-                      ? 'API Key Configured'
-                      : 'Key Needed'}
-                </span>
+          <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[290px_1fr]">
+            {/* Left column: Unlimited AI Providers list */}
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleAddAiProvider}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/70 px-4 py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+              >
+                <Plus className="h-4 w-4" />
+                Add AI Provider / Custom API
+              </button>
+
+              <div className="space-y-2">
+                {draft.aiProviders.map((prof) => {
+                  const isEditing = editingAi?.id === prof.id;
+                  const isActive = draft.activeAiProviderId === prof.id;
+
+                  return (
+                    <div
+                      key={prof.id}
+                      onClick={() => {
+                        setEditingAiId(prof.id);
+                        setFetchModelsMsg(null);
+                      }}
+                      className={`cursor-pointer rounded-xl border p-3 transition ${
+                        isEditing
+                          ? 'border-indigo-500 bg-white shadow-sm ring-1 ring-indigo-200'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-slate-900">
+                            {prof.name || 'Unnamed Provider'}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-500">
+                            {prof.providerType} · {prof.model || 'No model'}
+                          </div>
+                        </div>
+                        {isActive && (
+                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    AI Provider
-                  </label>
-                  <select
-                    value={draft.ai.provider}
-                    onChange={(e) => {
-                      const provider = e.target.value as AIProviderType;
-                      const defaultModel = PROVIDER_MODELS[provider][0];
-                      const defaultBase =
-                        provider === 'openai'
-                          ? 'https://api.openai.com/v1'
-                          : provider === 'custom'
-                            ? 'https://openrouter.ai/api/v1'
-                            : '';
-                      setDraft((prev) => ({
-                        ...prev,
-                        ai: {
-                          ...prev.ai,
-                          provider,
-                          model: defaultModel,
-                          baseUrl: defaultBase || prev.ai.baseUrl,
-                        },
-                      }));
-                    }}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                  >
-                    <option value="smart-builtin">Built-in Smart Engine (No API Key Needed)</option>
-                    <option value="openai">OpenAI (ChatGPT / GPT-4o)</option>
-                    <option value="anthropic">Anthropic (Claude)</option>
-                    <option value="gemini">Google Gemini</option>
-                    <option value="custom">OpenRouter / Custom OpenAI-Compatible</option>
-                  </select>
-                </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Default AI Mode in Chat
+                </label>
+                <select
+                  value={draft.defaultAiMode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      defaultAiMode: e.target.value as AIMode,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="ai-research">AI Job Research + API Search</option>
+                  <option value="standard">Standard Match (APIs + Smart Index)</option>
+                  <option value="ats-coach">Strict ATS Coach</option>
+                </select>
+              </div>
+            </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Model Name
-                  </label>
-                  <input
-                    type="text"
-                    list="ai-model-suggestions"
-                    value={draft.ai.model}
-                    disabled={draft.ai.provider === 'smart-builtin'}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        ai: { ...prev.ai, model: e.target.value },
-                      }))
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
-                  />
-                  <datalist id="ai-model-suggestions">
-                    {PROVIDER_MODELS[draft.ai.provider].map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                </div>
+            {/* Right column: Cline-style AI Provider & Model Fetcher Editor */}
+            {editingAi && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {editingAi.name || 'AI Provider Configuration'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Cline-style provider setup: choose any provider or custom OpenAI-compatible
+                      Base URL, enter API key, and fetch live models.
+                    </p>
+                  </div>
 
-                {draft.ai.provider !== 'smart-builtin' && (
-                  <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      API Key
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showAIKey ? 'text' : 'password'}
-                        placeholder={`Paste your ${draft.ai.provider} API key...`}
-                        value={draft.ai.apiKey}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            ai: { ...prev.ai, apiKey: e.target.value },
-                          }))
-                        }
-                        className="w-full rounded-xl border border-slate-200 py-2 pl-3 pr-10 text-sm font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
-                      />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const updated = { ...draft, activeAiProviderId: editingAi.id };
+                        setDraft(updated);
+                        handleSave(updated);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        draft.activeAiProviderId === editingAi.id
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {draft.activeAiProviderId === editingAi.id
+                        ? 'Active Provider'
+                        : 'Set Active'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateAiProvider(editingAi)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      title="Duplicate provider"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+
+                    {draft.aiProviders.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => setShowAIKey((s) => !s)}
-                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+                        onClick={() => handleDeleteAiProvider(editingAi.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                        title="Delete provider"
                       >
-                        {showAIKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    </div>
+                    )}
                   </div>
-                )}
+                </div>
 
-                {(draft.ai.provider === 'openai' || draft.ai.provider === 'custom') && (
-                  <div className="sm:col-span-2">
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div>
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      API Base URL
+                      Profile Name
                     </label>
                     <input
                       type="text"
-                      value={draft.ai.baseUrl}
-                      placeholder="https://api.openai.com/v1"
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          ai: { ...prev.ai, baseUrl: e.target.value },
-                        }))
-                      }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      value={editingAi.name}
+                      onChange={(e) => updateEditingAi({ name: e.target.value })}
+                      placeholder="e.g. My OpenRouter / Custom Cline API"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
-                )}
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      API Provider Type
+                    </label>
+                    <select
+                      value={editingAi.providerType}
+                      onChange={(e) => {
+                        const providerType = e.target.value as AIProviderType;
+                        const def = PROVIDER_DEFAULTS[providerType];
+                        updateEditingAi({
+                          providerType,
+                          baseUrl: def.baseUrl,
+                          model: def.defaultModel,
+                          availableModels: def.models,
+                        });
+                        setFetchModelsMsg(null);
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    >
+                      {Object.entries(PROVIDER_DEFAULTS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {editingAi.providerType !== 'smart-builtin' && (
+                    <>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                          API Key
+                        </label>
+                        <div className="flex gap-2">
+                          <div className="relative flex-1">
+                            <input
+                              type={showAIKey ? 'text' : 'password'}
+                              placeholder="Paste API key (sk-..., AIza..., or custom token)..."
+                              value={editingAi.apiKey}
+                              onChange={(e) => updateEditingAi({ apiKey: e.target.value })}
+                              className="w-full rounded-xl border border-slate-200 py-2 pl-3 pr-10 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowAIKey((s) => !s)}
+                              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                            >
+                              {showAIKey ? (
+                                <EyeOff className="h-4 w-4" />
+                              ) : (
+                                <Eye className="h-4 w-4" />
+                              )}
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={fetchingModels}
+                            onClick={() => handleFetchModels()}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60"
+                          >
+                            {fetchingModels ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            )}
+                            Fetch Models
+                          </button>
+                        </div>
+                      </div>
+
+                      {(editingAi.providerType === 'openai' ||
+                        editingAi.providerType === 'openrouter' ||
+                        editingAi.providerType === 'deepseek' ||
+                        editingAi.providerType === 'groq' ||
+                        editingAi.providerType === 'ollama' ||
+                        editingAi.providerType === 'openai-compatible') && (
+                        <div className="sm:col-span-2">
+                          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                            Base URL (OpenAI-Compatible Endpoint)
+                          </label>
+                          <input
+                            type="text"
+                            value={editingAi.baseUrl}
+                            placeholder="https://api.openai.com/v1 or http://localhost:11434/v1"
+                            onChange={(e) => updateEditingAi({ baseUrl: e.target.value })}
+                            className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* Fetched Models Dropdown + Custom Model ID */}
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Select Model ({editingAi.availableModels?.length || 0} available)
+                    </label>
+                    <select
+                      value={
+                        editingAi.availableModels?.includes(editingAi.model)
+                          ? editingAi.model
+                          : ''
+                      }
+                      disabled={editingAi.providerType === 'smart-builtin'}
+                      onChange={(e) => {
+                        if (e.target.value) updateEditingAi({ model: e.target.value });
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+                    >
+                      <option value="">-- Choose fetched model --</option>
+                      {(editingAi.availableModels || []).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Model ID (editable / custom)
+                    </label>
+                    <input
+                      type="text"
+                      value={editingAi.model}
+                      disabled={editingAi.providerType === 'smart-builtin'}
+                      placeholder="e.g. gpt-4o-mini or custom/model-id"
+                      onChange={(e) => updateEditingAi({ model: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+                    />
+                  </div>
+
+                  {fetchModelsMsg && (
+                    <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-900">
+                      {fetchModelsMsg}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Temperature ({editingAi.temperature})
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.1"
+                      value={editingAi.temperature}
+                      onChange={(e) =>
+                        updateEditingAi({ temperature: Number(e.target.value) })
+                      }
+                      className="w-full accent-indigo-600"
+                    />
+                  </div>
+
+                  {editingAi.providerType !== 'smart-builtin' && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                        Custom Headers JSON (Optional, Cline-style)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder='{"HTTP-Referer": "https://myapp.local"}'
+                        value={editingAi.customHeaders || ''}
+                        onChange={(e) => updateEditingAi({ customHeaders: e.target.value })}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
         {tab === 'platforms' && (
           <div className="mx-auto max-w-4xl space-y-4">
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 text-xs text-indigo-900">
-              <strong>How Job Platform APIs work:</strong> Enable any platforms below and add their API
-              keys. When you search for jobs in Chat, the AI queries all enabled platforms in parallel,
-              ranks every job against your CV, and supplements with the Built-in Smart Job Index if
-              external endpoints are offline or unconfigured.
+              <strong>How Job Platform APIs work:</strong> Enable any platforms below and add their
+              API keys. When you search for jobs in Chat, the AI queries all enabled platforms in
+              parallel, combines them with <strong>AI Job Research</strong> (when enabled), ranks
+              every job against your CV, and supplements with the Smart Job Index if offline.
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -392,7 +749,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div
                     key={platform.id}
                     className={`rounded-2xl border bg-white p-5 shadow-sm transition ${
-                      platform.enabled ? 'border-indigo-300 ring-1 ring-indigo-100' : 'border-slate-200'
+                      platform.enabled
+                        ? 'border-indigo-300 ring-1 ring-indigo-100'
+                        : 'border-slate-200'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -431,7 +790,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               onChange={(e) =>
                                 updatePlatform(platform.id, { apiKey: e.target.value })
                               }
-                              className="w-full rounded-lg border border-slate-200 py-1.5 pl-3 pr-9 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                              className="w-full rounded-lg border border-slate-200 py-1.5 pl-3 pr-9 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -443,7 +802,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               }
                               className="absolute right-2.5 top-1.5 text-slate-400 hover:text-slate-600"
                             >
-                              {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                              {showKey ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
                             </button>
                           </div>
                         </div>
@@ -466,7 +829,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             onChange={(e) =>
                               updatePlatform(platform.id, { secondaryKey: e.target.value })
                             }
-                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                           />
                         </div>
                       )}
@@ -483,7 +846,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             onChange={(e) =>
                               updatePlatform(platform.id, { endpointUrl: e.target.value })
                             }
-                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                           />
                         </div>
                       )}
@@ -511,7 +874,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {tab === 'candidates' && (
           <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[280px_1fr]">
-            {/* Left list of presets */}
             <div className="space-y-3">
               <button
                 type="button"
@@ -558,7 +920,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* Right preset editor */}
             {editingPreset && (
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -836,7 +1197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Custom Candidate Notes (anything extra you want included!)
+                      Custom Candidate Notes
                     </label>
                     <textarea
                       rows={2}

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  AIProviderProfile,
   AppSettings,
   ApplyKit,
   ChatMessage,
@@ -38,6 +39,26 @@ function ensureDataDir() {
   }
 }
 
+export function getActiveAIProvider(settings: AppSettings): AIProviderProfile {
+  const found = settings.aiProviders.find((p) => p.id === settings.activeAiProviderId);
+  return found || settings.aiProviders[0] || DEFAULT_SETTINGS.aiProviders[0];
+}
+
+function syncLegacyAI(settings: AppSettings): AppSettings {
+  const active = getActiveAIProvider(settings);
+  return {
+    ...settings,
+    activeAiProviderId: active.id,
+    ai: {
+      provider: active.providerType,
+      apiKey: active.apiKey,
+      model: active.model,
+      baseUrl: active.baseUrl,
+      temperature: active.temperature,
+    },
+  };
+}
+
 export function loadSettings(): AppSettings {
   ensureDataDir();
   if (!fs.existsSync(CONFIG_FILE)) {
@@ -48,7 +69,6 @@ export function loadSettings(): AppSettings {
     const raw = fs.readFileSync(CONFIG_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
 
-    // Merge job platforms cleanly so defaults exist even if new ones are added
     const savedPlatformMap = new Map(
       (parsed.jobPlatforms || []).map((p) => [p.id, p]),
     );
@@ -57,8 +77,21 @@ export function loadSettings(): AppSettings {
       return saved ? { ...def, ...saved } : def;
     });
 
+    const aiProviders =
+      Array.isArray(parsed.aiProviders) && parsed.aiProviders.length > 0
+        ? parsed.aiProviders
+        : structuredClone(DEFAULT_SETTINGS.aiProviders);
+
+    const activeAiProviderId =
+      parsed.activeAiProviderId && aiProviders.some((p) => p.id === parsed.activeAiProviderId)
+        ? parsed.activeAiProviderId
+        : aiProviders[0].id;
+
     const merged: AppSettings = {
       ai: { ...DEFAULT_SETTINGS.ai, ...(parsed.ai || {}) },
+      aiProviders,
+      activeAiProviderId,
+      defaultAiMode: parsed.defaultAiMode || DEFAULT_SETTINGS.defaultAiMode,
       jobPlatforms: mergedPlatforms,
       candidatePresets:
         Array.isArray(parsed.candidatePresets) && parsed.candidatePresets.length > 0
@@ -73,7 +106,7 @@ export function loadSettings(): AppSettings {
           ? parsed.autoPrompts
           : structuredClone(DEFAULT_SETTINGS.autoPrompts),
     };
-    return merged;
+    return syncLegacyAI(merged);
   } catch {
     return structuredClone(DEFAULT_SETTINGS);
   }
@@ -81,8 +114,9 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings): AppSettings {
   ensureDataDir();
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(settings, null, 2), 'utf-8');
-  return settings;
+  const synced = syncLegacyAI(settings);
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(synced, null, 2), 'utf-8');
+  return synced;
 }
 
 export function loadSession(): WorkspaceSession {

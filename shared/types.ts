@@ -1,4 +1,27 @@
-export type AIProviderType = 'smart-builtin' | 'openai' | 'anthropic' | 'gemini' | 'custom';
+export type AIProviderType =
+  | 'smart-builtin'
+  | 'openai'
+  | 'anthropic'
+  | 'gemini'
+  | 'openrouter'
+  | 'deepseek'
+  | 'groq'
+  | 'ollama'
+  | 'openai-compatible';
+
+export type AIMode = 'standard' | 'ai-research' | 'ats-coach';
+
+export interface AIProviderProfile {
+  id: string;
+  name: string;
+  providerType: AIProviderType;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  availableModels: string[];
+  temperature: number;
+  customHeaders?: string; // JSON string of optional headers e.g. {"HTTP-Referer": "..."}
+}
 
 export interface AISettings {
   provider: AIProviderType;
@@ -60,7 +83,10 @@ export interface AutoPromptPreset {
 }
 
 export interface AppSettings {
-  ai: AISettings;
+  ai: AISettings; // kept synced with active provider for compatibility
+  aiProviders: AIProviderProfile[];
+  activeAiProviderId: string;
+  defaultAiMode: AIMode;
   jobPlatforms: JobPlatformConfig[];
   candidatePresets: CandidatePreset[];
   activeCandidatePresetId: string | null;
@@ -105,7 +131,7 @@ export interface MatchedJob {
   workType: string;
   salary: string;
   platform: string;
-  sourceMode: 'live-api' | 'smart-index';
+  sourceMode: 'live-api' | 'ai-research' | 'smart-index';
   applyUrl: string;
   postedAt: string;
   description: string;
@@ -134,10 +160,21 @@ export interface ApplyKit {
   tips: string[];
 }
 
+export interface AIResearchBrief {
+  targetCompanies: string[];
+  booleanSearchQueries: string[];
+  marketSalaryRange: string;
+  strategyTip: string;
+}
+
 export interface SearchMeta {
   platformsQueried: string[];
   liveResultsCount: number;
+  aiResearchCount: number;
   smartIndexCount: number;
+  aiModeUsed: AIMode;
+  providerUsed: string;
+  researchBrief?: AIResearchBrief;
   notes?: string;
 }
 
@@ -146,6 +183,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  aiMode?: AIMode;
+  providerName?: string;
   cv?: GeneratedCV;
   jobs?: MatchedJob[];
   bestJobId?: string;

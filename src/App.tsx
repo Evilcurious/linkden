@@ -11,6 +11,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import {
+  AIMode,
   AppSettings,
   ApplyKit,
   CandidatePreset,
@@ -39,6 +40,7 @@ interface SessionResponse {
 export function App() {
   const [nav, setNav] = useState<NavTab>('chat');
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [aiMode, setAiMode] = useState<AIMode>('ai-research');
   const [session, setSession] = useState<SessionResponse>({
     messages: [],
     latestCV: null,
@@ -64,6 +66,7 @@ export function App() {
     ])
       .then(([sData, sessData]) => {
         setSettings(sData);
+        if (sData.defaultAiMode) setAiMode(sData.defaultAiMode);
         setSession(sessData);
       })
       .catch(() => {
@@ -83,12 +86,42 @@ export function App() {
     }
     const saved = (await res.json()) as AppSettings;
     setSettings(saved);
+    if (saved.defaultAiMode) setAiMode(saved.defaultAiMode);
     showToast('Settings saved.');
   };
 
   const handleSelectActivePreset = async (presetId: string) => {
     if (!settings) return;
     const next = { ...settings, activeCandidatePresetId: presetId };
+    setSettings(next);
+    await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+  };
+
+  const handleSelectAiProvider = async (providerId: string) => {
+    if (!settings) return;
+    const next = { ...settings, activeAiProviderId: providerId };
+    setSettings(next);
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+    if (res.ok) {
+      const saved = (await res.json()) as AppSettings;
+      setSettings(saved);
+      const chosen = saved.aiProviders.find((p) => p.id === providerId);
+      if (chosen) showToast(`Switched AI Provider to ${chosen.name}`);
+    }
+  };
+
+  const handleChangeAiMode = async (mode: AIMode) => {
+    setAiMode(mode);
+    if (!settings) return;
+    const next = { ...settings, defaultAiMode: mode };
     setSettings(next);
     await fetch('/api/settings', {
       method: 'PUT',
@@ -122,6 +155,8 @@ export function App() {
         body: JSON.stringify({
           message: text,
           activeCandidatePresetId: settings.activeCandidatePresetId,
+          aiMode,
+          aiProviderId: settings.activeAiProviderId,
         }),
       });
       const data = await res.json();
@@ -145,6 +180,7 @@ export function App() {
           jobId: job.id,
           job,
           activeCandidatePresetId: settings.activeCandidatePresetId,
+          aiProviderId: settings.activeAiProviderId,
         }),
       });
       const data = await res.json();
@@ -187,7 +223,7 @@ export function App() {
     const jobsPrompt = settings.autoPrompts.find((p) => p.id === 'jobs');
     const header = jobsPrompt
       ? jobsPrompt.promptTemplate.split('My CV Details:')[0].trim()
-      : 'Create an ATS-friendly professional CV from my candidate details below, search all configured job platforms for matching roles, tell me which job is best suited for me, and prepare Excel, JSON, and Word exports.';
+      : 'Create an ATS-friendly professional CV from my candidate details below, search all configured job platforms and run AI job research for matching roles, tell me which job is best suited for me, and prepare Excel, JSON, and Word exports.';
     setChatInput(`${header}\n\nMy CV Details:\n${formatCandidatePresetBlock(preset)}`);
     setNav('chat');
   };
@@ -214,7 +250,7 @@ export function App() {
             </div>
             <div>
               <h1 className="text-sm font-bold tracking-tight text-slate-900">LinkDen Studio</h1>
-              <p className="text-[11px] text-slate-500">CV · Jobs · Apply Kit</p>
+              <p className="text-[11px] text-slate-500">CV · AI Research · Apply</p>
             </div>
           </div>
 
@@ -306,6 +342,9 @@ export function App() {
           <ChatView
             messages={session.messages}
             settings={settings}
+            aiMode={aiMode}
+            onChangeAiMode={handleChangeAiMode}
+            onSelectAiProvider={handleSelectAiProvider}
             inputValue={chatInput}
             onInputChange={setChatInput}
             onSendMessage={handleSendMessage}

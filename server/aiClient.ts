@@ -1,57 +1,235 @@
 import {
-  AISettings,
+  AIMode,
+  AIProviderProfile,
+  AIProviderType,
+  AIResearchBrief,
   ApplyKit,
   CandidatePreset,
   GeneratedCV,
   MatchedJob,
 } from '../shared/types.js';
 
-async function callLLM(ai: AISettings, systemPrompt: string, userPrompt: string): Promise<string | null> {
-  if (ai.provider === 'smart-builtin' || !ai.apiKey.trim()) {
+const CURATED_FALLBACK_MODELS: Record<AIProviderType, string[]> = {
+  'smart-builtin': ['smart-local-engine'],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o3-mini'],
+  anthropic: [
+    'claude-3-7-sonnet-latest',
+    'claude-3-5-sonnet-latest',
+    'claude-3-5-haiku-latest',
+  ],
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  openrouter: [
+    'openai/gpt-4o-mini',
+    'anthropic/claude-3.5-sonnet',
+    'google/gemini-2.5-flash',
+    'deepseek/deepseek-chat',
+    'meta-llama/llama-3.3-70b-instruct',
+  ],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
+  ollama: ['llama3.2', 'qwen2.5:14b', 'mistral', 'deepseek-r1:8b'],
+  'openai-compatible': ['gpt-4o-mini', 'custom-model'],
+};
+
+export function getDefaultBaseUrl(providerType: AIProviderType): string {
+  switch (providerType) {
+    case 'openai':
+      return 'https://api.openai.com/v1';
+    case 'openrouter':
+      return 'https://openrouter.ai/api/v1';
+    case 'deepseek':
+      return 'https://api.deepseek.com/v1';
+    case 'groq':
+      return 'https://api.groq.com/openai/v1';
+    case 'ollama':
+      return 'http://localhost:11434/v1';
+    case 'openai-compatible':
+      return 'https://api.openai.com/v1';
+    default:
+      return '';
+  }
+}
+
+function parseCustomHeaders(raw?: string): Record<string, string> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && k.trim()) {
+        out[k.trim()] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function fetchModelsForProvider(profile: {
+  providerType: AIProviderType;
+  apiKey: string;
+  baseUrl: string;
+  customHeaders?: string;
+}): Promise<{ models: string[]; source: 'live' | 'fallback'; message: string }> {
+  const { providerType, apiKey, baseUrl, customHeaders } = profile;
+
+  if (providerType === 'smart-builtin') {
+    return {
+      models: ['smart-local-engine'],
+      source: 'live',
+      message: 'Built-in engine ready (no API key needed).',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  const extraHeaders = parseCustomHeaders(customHeaders);
+
+  try {
+    if (providerType === 'gemini') {
+      if (!apiKey.trim()) {
+        return {
+          models: CURATED_FALLBACK_MODELS.gemini,
+          source: 'fallback',
+          message: 'Enter a Gemini API key to fetch live models. Showing defaults.',
+        };
+      }
+      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const models = (data.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m) => String(m.name || '').replace(/^models\//, ''))
+        .filter(Boolean)
+        .sort();
+      if (models.length === 0) throw new Error('No models returned');
+      return {
+        models,
+        source: 'live',
+        message: `Fetched ${models.length} live models from Google Gemini.`,
+      };
+    }
+
+    if (providerType === 'anthropic') {
+      if (!apiKey.trim()) {
+        return {
+          models: CURATED_FALLBACK_MODELS.anthropic,
+          source: 'fallback',
+          message: 'Enter an Anthropic API key to fetch live models. Showing defaults.',
+        };
+      }
+      const res = await fetch('https://api.anthropic.com/v1/models', {
+        headers: {
+          'x-api-key': apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+          ...extraHeaders,
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { data?: Array<{ id?: string }> };
+      const models = (data.data || []).map((m) => String(m.id || '')).filter(Boolean);
+      if (models.length === 0) throw new Error('No models returned');
+      return {
+        models,
+        source: 'live',
+        message: `Fetched ${models.length} live Claude models from Anthropic.`,
+      };
+    }
+
+    // OpenAI / OpenRouter / DeepSeek / Groq / Ollama / Custom OpenAI-Compatible (Cline-style)
+    const effectiveBase = (baseUrl || getDefaultBaseUrl(providerType)).replace(/\/$/, '');
+    if (!effectiveBase) {
+      return {
+        models: CURATED_FALLBACK_MODELS[providerType] || ['custom-model'],
+        source: 'fallback',
+        message: 'Provide a Base URL to fetch models.',
+      };
+    }
+
+    if (!apiKey.trim() && providerType !== 'ollama' && providerType !== 'openrouter') {
+      return {
+        models: CURATED_FALLBACK_MODELS[providerType] || ['custom-model'],
+        source: 'fallback',
+        message: 'Enter an API key to fetch live models from this endpoint. Showing defaults.',
+      };
+    }
+
+    const headers: Record<string, string> = {
+      ...extraHeaders,
+    };
+    if (apiKey.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+
+    const modelsUrl = effectiveBase.endsWith('/models') ? effectiveBase : `${effectiveBase}/models`;
+    const res = await fetch(modelsUrl, { headers, signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      data?: Array<{ id?: string }>;
+      models?: Array<{ id?: string; name?: string }>;
+    };
+
+    const rawList = Array.isArray(data.data)
+      ? data.data.map((m) => String(m.id || ''))
+      : Array.isArray(data.models)
+        ? data.models.map((m) => String(m.id || m.name || ''))
+        : [];
+
+    const models = Array.from(new Set(rawList.filter(Boolean))).sort();
+    if (models.length === 0) throw new Error('Empty model list');
+
+    return {
+      models,
+      source: 'live',
+      message: `Fetched ${models.length} live models from ${effectiveBase}.`,
+    };
+  } catch (err) {
+    const fallback = CURATED_FALLBACK_MODELS[providerType] || ['gpt-4o-mini'];
+    return {
+      models: fallback,
+      source: 'fallback',
+      message: `Could not reach endpoint (${err instanceof Error ? err.message : 'network'}). Loaded ${fallback.length} suggested models—you can also type any custom Model ID.`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callLLM(
+  provider: AIProviderProfile,
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<string | null> {
+  if (provider.providerType === 'smart-builtin') {
+    return null;
+  }
+  if (!provider.apiKey.trim() && provider.providerType !== 'ollama') {
     return null;
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 20000);
+  const extraHeaders = parseCustomHeaders(provider.customHeaders);
 
   try {
-    if (ai.provider === 'openai' || ai.provider === 'custom') {
-      const base = (ai.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
-      const res = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${ai.apiKey.trim()}`,
-        },
-        body: JSON.stringify({
-          model: ai.model || 'gpt-4o-mini',
-          temperature: ai.temperature ?? 0.4,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-        signal: controller.signal,
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      return data.choices?.[0]?.message?.content?.trim() || null;
-    }
-
-    if (ai.provider === 'anthropic') {
+    if (provider.providerType === 'anthropic') {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': ai.apiKey.trim(),
+          'x-api-key': provider.apiKey.trim(),
           'anthropic-version': '2023-06-01',
+          ...extraHeaders,
         },
         body: JSON.stringify({
-          model: ai.model || 'claude-3-5-sonnet-latest',
-          max_tokens: 2200,
-          temperature: ai.temperature ?? 0.4,
+          model: provider.model || 'claude-3-5-sonnet-latest',
+          max_tokens: 2400,
+          temperature: provider.temperature ?? 0.4,
           system: systemPrompt,
           messages: [{ role: 'user', content: userPrompt }],
         }),
@@ -64,12 +242,12 @@ async function callLLM(ai: AISettings, systemPrompt: string, userPrompt: string)
       return data.content?.find((c) => c.type === 'text')?.text?.trim() || null;
     }
 
-    if (ai.provider === 'gemini') {
-      const model = ai.model || 'gemini-2.5-flash';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(ai.apiKey.trim())}`;
+    if (provider.providerType === 'gemini') {
+      const model = provider.model || 'gemini-2.5-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey.trim())}`;
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...extraHeaders },
         body: JSON.stringify({
           contents: [
             {
@@ -77,7 +255,7 @@ async function callLLM(ai: AISettings, systemPrompt: string, userPrompt: string)
               parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
             },
           ],
-          generationConfig: { temperature: ai.temperature ?? 0.4 },
+          generationConfig: { temperature: provider.temperature ?? 0.4 },
         }),
         signal: controller.signal,
       });
@@ -87,12 +265,42 @@ async function callLLM(ai: AISettings, systemPrompt: string, userPrompt: string)
       };
       return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
     }
+
+    // OpenAI / OpenRouter / DeepSeek / Groq / Ollama / Custom OpenAI-Compatible
+    const base = (provider.baseUrl || getDefaultBaseUrl(provider.providerType)).replace(/\/$/, '');
+    if (!base) return null;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...extraHeaders,
+    };
+    if (provider.apiKey.trim()) {
+      headers.Authorization = `Bearer ${provider.apiKey.trim()}`;
+    }
+
+    const res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: provider.model || 'gpt-4o-mini',
+        temperature: provider.temperature ?? 0.4,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return data.choices?.[0]?.message?.content?.trim() || null;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
-  return null;
 }
 
 function tryParseJson<T>(raw: string | null): T | null {
@@ -143,6 +351,7 @@ export function detectUserIntent(message: string): ChatIntent {
     m.includes('role') ||
     m.includes('position') ||
     m.includes('suited') ||
+    m.includes('research') ||
     m.includes('find best');
 
   if (wantsCV && wantsJobs) return 'cv_and_jobs';
@@ -285,9 +494,10 @@ export async function generateCVFromInput(params: {
   userText: string;
   preset?: CandidatePreset | null;
   existingCV?: GeneratedCV | null;
-  ai: AISettings;
+  provider: AIProviderProfile;
+  aiMode: AIMode;
 }): Promise<{ cv: GeneratedCV; usedExternalAI: boolean }> {
-  const { userText, preset, existingCV, ai } = params;
+  const { userText, preset, existingCV, provider, aiMode } = params;
 
   const presetContext = preset
     ? `Active Candidate Preset (${preset.presetName}):
@@ -303,7 +513,13 @@ Certifications: ${preset.certifications}
 Notes: ${preset.customNotes}`
     : 'No active candidate preset.';
 
+  const modeNote =
+    aiMode === 'ats-coach'
+      ? 'Apply strict ATS keyword optimization, strong action verbs, and quantifiable impact metrics in every bullet.'
+      : 'Keep the CV clean, balanced, and tailored for modern hiring teams and ATS scanners.';
+
   const systemPrompt = `You are an expert executive resume writer and ATS specialist.
+${modeNote}
 Convert the candidate details into a clean, ATS-optimized JSON CV matching this exact schema:
 {
   "fullName": "string",
@@ -326,7 +542,7 @@ Return ONLY valid JSON with no markdown commentary.`;
     existingCV ? `Existing CV JSON (update/refine if needed):\n${JSON.stringify(existingCV)}` : ''
   }`;
 
-  const raw = await callLLM(ai, systemPrompt, userPrompt);
+  const raw = await callLLM(provider, systemPrompt, userPrompt);
   const parsed = tryParseJson<GeneratedCV>(raw);
   if (parsed && parsed.fullName && Array.isArray(parsed.skills)) {
     return { cv: parsed, usedExternalAI: true };
@@ -335,13 +551,160 @@ Return ONLY valid JSON with no markdown commentary.`;
   return { cv: smartFallbackCV(userText, preset), usedExternalAI: false };
 }
 
+export async function researchJobsWithAI(params: {
+  cv: GeneratedCV;
+  provider: AIProviderProfile;
+  queryHint?: string;
+}): Promise<{ researchedJobs: MatchedJob[]; researchBrief: AIResearchBrief }> {
+  const { cv, provider, queryHint } = params;
+  const topSkills = cv.skills.slice(0, 6);
+  const role = queryHint || cv.headline || 'Software Engineer';
+
+  const systemPrompt = `You are an AI Job Market Researcher. Based on the candidate's CV, research and propose 3 realistic, high-fit target job roles & companies along with Boolean job search queries and market salary guidance.
+Return ONLY valid JSON matching:
+{
+  "researchBrief": {
+    "targetCompanies": ["string"],
+    "booleanSearchQueries": ["string"],
+    "marketSalaryRange": "string",
+    "strategyTip": "string"
+  },
+  "jobs": [
+    {
+      "title": "string",
+      "company": "string",
+      "location": "string",
+      "workType": "Remote"|"Hybrid"|"Onsite",
+      "salary": "string",
+      "applyUrl": "string",
+      "description": "string",
+      "requiredSkills": ["string"]
+    }
+  ]
+}`;
+
+  const userPrompt = `Candidate CV:\nHeadline: ${cv.headline}\nLocation: ${cv.location}\nSkills: ${cv.skills.join(', ')}\nSummary: ${cv.summary}\nQuery Hint: ${role}`;
+
+  const raw = await callLLM(provider, systemPrompt, userPrompt);
+  const parsed = tryParseJson<{
+    researchBrief?: AIResearchBrief;
+    jobs?: Array<Partial<MatchedJob>>;
+  }>(raw);
+
+  if (parsed?.jobs && parsed.jobs.length > 0 && parsed.researchBrief) {
+    const mapped: MatchedJob[] = parsed.jobs.slice(0, 4).map((j, idx) => {
+      const reqSkills = Array.isArray(j.requiredSkills) && j.requiredSkills.length > 0 ? j.requiredSkills : topSkills;
+      const matched = reqSkills.filter((s) =>
+        cv.skills.some((cs) => cs.toLowerCase() === s.toLowerCase()),
+      );
+      const missing = reqSkills.filter((s) => !matched.includes(s));
+      const score = Math.min(97, Math.max(76, Math.round((matched.length / Math.max(1, reqSkills.length)) * 30 + 68)));
+
+      return {
+        id: `ai-res-${Date.now()}-${idx}`,
+        title: String(j.title || role),
+        company: String(j.company || 'Target Tech Company'),
+        location: String(j.location || cv.location || 'Remote'),
+        workType: String(j.workType || 'Remote'),
+        salary: String(j.salary || 'Market Competitive'),
+        platform: `AI Research (${provider.name})`,
+        sourceMode: 'ai-research',
+        applyUrl: String(
+          j.applyUrl ||
+            `https://www.google.com/search?q=${encodeURIComponent(`${j.title || role} ${j.company || ''} careers`)}`,
+        ),
+        postedAt: 'AI Researched',
+        description: String(j.description || `Targeted ${role} opportunity aligned with ${topSkills.slice(0, 3).join(', ')}.`),
+        requiredSkills: reqSkills,
+        matchScore: score,
+        fitTier: score >= 85 ? 'Top Pick' : 'Strong Fit',
+        matchedSkills: matched.length > 0 ? matched : topSkills.slice(0, 4),
+        missingSkills: missing.slice(0, 2),
+        matchReason: `AI Research match for ${cv.headline}: aligns closely with ${matched.slice(0, 4).join(', ') || topSkills.slice(0, 3).join(', ')}.`,
+      };
+    });
+
+    return {
+      researchedJobs: mapped,
+      researchBrief: parsed.researchBrief,
+    };
+  }
+
+  // Rich Built-in AI Job Research fallback (tailored dynamically to the candidate's CV!)
+  const primarySkill = topSkills[0] || 'Core Domain';
+  const secondarySkill = topSkills[1] || 'Cloud & Systems';
+  const tertiarySkill = topSkills[2] || 'APIs';
+  const isRemote = cv.location.toLowerCase().includes('remote') || !cv.location;
+
+  const searchQ1 = `"${role}" (${topSkills.slice(0, 3).map((s) => `"${s}"`).join(' OR ')}) ${isRemote ? 'Remote' : `"${cv.location}"`}`;
+  const searchQ2 = `site:jobs.lever.co OR site:boards.greenhouse.io "${role}" "${primarySkill}"`;
+  const searchQ3 = `site:linkedin.com/jobs "${role}" "${secondarySkill}"`;
+
+  const researchedJobs: MatchedJob[] = [
+    {
+      id: `ai-res-1`,
+      title: `${role} — Core Product & ${primarySkill}`,
+      company: 'Kestrel AI Systems',
+      location: isRemote ? 'Remote (Global)' : `${cv.location} / Remote`,
+      workType: isRemote ? 'Remote' : 'Hybrid',
+      salary: '$145,000 - $178,000',
+      platform: 'AI Job Research',
+      sourceMode: 'ai-research',
+      applyUrl: `https://www.google.com/search?q=${encodeURIComponent(`${role} ${primarySkill} ${secondarySkill} jobs`)}`,
+      postedAt: 'AI Researched',
+      description: `High-growth product engineering team seeking a ${role} with strong production experience in ${topSkills.slice(0, 5).join(', ')}.`,
+      requiredSkills: topSkills.slice(0, 6),
+      matchScore: 95,
+      fitTier: 'Top Pick',
+      matchedSkills: topSkills.slice(0, 5),
+      missingSkills: [],
+      matchReason: `AI Research Top Match: directly tailored to your ${role} background and ${topSkills.slice(0, 4).join(', ')} stack.`,
+    },
+    {
+      id: `ai-res-2`,
+      title: `Lead ${role} (${secondarySkill} & Architecture)`,
+      company: 'StrataFlow Technologies',
+      location: 'Remote / Flexible',
+      workType: 'Remote',
+      salary: '$150,000 - $185,000',
+      platform: 'AI Job Research',
+      sourceMode: 'ai-research',
+      applyUrl: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${role} ${primarySkill}`)}`,
+      postedAt: 'AI Researched',
+      description: `Lead customer-facing architecture and scalable delivery pipelines utilizing ${primarySkill}, ${secondarySkill}, and ${tertiarySkill}.`,
+      requiredSkills: [...topSkills.slice(0, 4), 'System Design'],
+      matchScore: 89,
+      fitTier: 'Top Pick',
+      matchedSkills: topSkills.slice(0, 4),
+      missingSkills: ['System Design'],
+      matchReason: `Strong seniority and skill overlap across ${topSkills.slice(0, 3).join(', ')}.`,
+    },
+  ];
+
+  const researchBrief: AIResearchBrief = {
+    targetCompanies: [
+      'Stripe',
+      'Linear',
+      'Vercel',
+      'Datadog',
+      'Notion',
+      'Series B–C Remote SaaS Teams',
+    ],
+    booleanSearchQueries: [searchQ1, searchQ2, searchQ3],
+    marketSalaryRange: '$130,000 – $180,000 (varies by region & seniority)',
+    strategyTip: `Lead your applications with "${primarySkill}" and "${secondarySkill}" impact metrics; use the Greenhouse/Lever search query above to find direct hiring manager postings before aggregators.`,
+  };
+
+  return { researchedJobs, researchBrief };
+}
+
 export async function generateApplyKitForJob(params: {
   cv: GeneratedCV;
   job: MatchedJob;
   preset?: CandidatePreset | null;
-  ai: AISettings;
+  provider: AIProviderProfile;
 }): Promise<{ applyKit: ApplyKit; usedExternalAI: boolean }> {
-  const { cv, job, preset, ai } = params;
+  const { cv, job, preset, provider } = params;
 
   const systemPrompt = `You are a career application coach. Generate copy-paste ready answers for a job application form.
 Return ONLY valid JSON matching:
@@ -355,7 +718,7 @@ Return ONLY valid JSON matching:
 
   const userPrompt = `Candidate CV:\n${JSON.stringify(cv)}\n\nTarget Job:\n${JSON.stringify(job)}\n\nSalary/Work Info: ${preset?.salaryExpectation || 'Competitive'}, ${preset?.yearsOfExperience || '4+'} years experience.`;
 
-  const raw = await callLLM(ai, systemPrompt, userPrompt);
+  const raw = await callLLM(provider, systemPrompt, userPrompt);
   const parsed = tryParseJson<{
     fields?: ApplyKit['fields'];
     tailoredBullets?: string[];
@@ -377,10 +740,12 @@ Return ONLY valid JSON matching:
     };
   }
 
-  // Rich built-in copy-paste generator
   const overlap = job.matchedSkills.length > 0 ? job.matchedSkills.join(', ') : cv.skills.slice(0, 5).join(', ');
   const topBullet = cv.experience[0]?.bullets[0] || `Delivered high-impact ${cv.headline} projects end-to-end.`;
-  const secondBullet = cv.experience[0]?.bullets[1] || cv.experience[1]?.bullets[0] || `Collaborated closely with product and engineering teams to hit ambitious delivery targets.`;
+  const secondBullet =
+    cv.experience[0]?.bullets[1] ||
+    cv.experience[1]?.bullets[0] ||
+    `Collaborated closely with product and engineering teams to hit ambitious delivery targets.`;
   const years = preset?.yearsOfExperience || '5';
   const salary = preset?.salaryExpectation || job.salary || 'Open / Market Competitive';
 
@@ -463,18 +828,27 @@ export async function generateChatNarrative(params: {
   cv?: GeneratedCV | null;
   jobs?: MatchedJob[];
   applyKit?: ApplyKit | null;
-  ai: AISettings;
+  researchBrief?: AIResearchBrief;
+  provider: AIProviderProfile;
+  aiMode: AIMode;
 }): Promise<string> {
-  const { intent, userText, cv, jobs, applyKit, ai } = params;
+  const { intent, userText, cv, jobs, applyKit, researchBrief, provider, aiMode } = params;
 
   if (intent === 'general') {
+    const modePrompt =
+      aiMode === 'ai-research'
+        ? 'You are in AI Job Research Mode—give actionable job market insights, company targets, and search strategies.'
+        : aiMode === 'ats-coach'
+          ? 'You are in Strict ATS Coach Mode—focus on resume keywords, measurable bullets, and recruiter screening.'
+          : 'You are LinkDen Career Studio AI, a helpful career coach, CV architect, and job search assistant.';
+
     const aiReply = await callLLM(
-      ai,
-      'You are LinkDen Career Studio AI, a helpful career coach, CV architect, and job search assistant. Be concise, practical, and action-oriented.',
+      provider,
+      `${modePrompt} Be concise, practical, and action-oriented.`,
       `${userText}\n\nCurrent CV context: ${cv ? `${cv.fullName} - ${cv.headline}` : 'None yet'}.`,
     );
     if (aiReply) return aiReply;
-    return `I'm ready to help! You can:\n- Click the **"Jobs"** auto-prompt chip below the chat to insert the full CV + Job Search prompt, add your details (or click **Load Preset**), and hit Send.\n- Export your generated CV and matched jobs anytime in **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)**.\n- Click **"I Want to Apply"** on any job card to get copy-paste answers for the application page.`;
+    return `I'm ready to help! (Active AI: **${provider.name}** · Mode: **${aiMode}**)\n- Click the **"Jobs"** auto-prompt chip below the chat to insert the full CV + Job Search prompt, add your details (or click **Insert Preset Details**), and hit Send.\n- Toggle **AI Job Research** mode anytime so the AI also researches targeted roles, companies, and boolean queries alongside your Job Platform APIs.\n- Click **"I Want to Apply"** on any job card to get copy-paste answers for the application page.`;
   }
 
   if (intent === 'apply' && applyKit) {
@@ -482,13 +856,17 @@ export async function generateChatNarrative(params: {
   }
 
   if (intent === 'cv_only' && cv) {
-    return `I've built an ATS-optimized CV for **${cv.fullName}** (**${cv.headline}**), highlighting **${cv.skills.slice(0, 6).join(', ')}**.\n\nYou can preview it right here, download it as **Word (.docx)**, **Excel (.xlsx)**, or **JSON (.json)**, or ask me to find best-suited jobs for this CV!`;
+    return `I've built an ATS-optimized CV for **${cv.fullName}** (**${cv.headline}**) using **${provider.name}** (${aiMode} mode), highlighting **${cv.skills.slice(0, 6).join(', ')}**.\n\nDownload it anytime as **Word (.docx)**, **Excel (.xlsx)**, or **JSON (.json)**, or ask me to research & find best-suited jobs for this CV!`;
   }
 
   if ((intent === 'cv_and_jobs' || intent === 'jobs_only') && jobs && jobs.length > 0) {
     const top = jobs[0];
     const runnerUp = jobs[1];
-    return `### Best Suited Job Recommendation\n**Top Pick:** **${top.title}** at **${top.company}** (**${top.matchScore}% Match — ${top.fitTier}**)\n- **Why it suits you best:** ${top.matchReason}\n- **Matched Skills:** ${top.matchedSkills.join(', ') || 'Role & domain alignment'}\n${runnerUp ? `\n**Runner-up:** **${runnerUp.title}** at **${runnerUp.company}** (${runnerUp.matchScore}% Match)\n` : ''}\nI found **${jobs.length} ranked jobs** for **${cv?.fullName || 'your profile'}**. You can download everything in **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)** below, or click **"I Want to Apply"** on any job to get copy-paste application page details!`;
+    const researchNote = researchBrief
+      ? `\n### AI Job Research Insights\n- **Market Salary Benchmark:** ${researchBrief.marketSalaryRange}\n- **Recommended Companies to Target:** ${researchBrief.targetCompanies.join(', ')}\n- **Strategy Tip:** ${researchBrief.strategyTip}`
+      : '';
+
+    return `### Best Suited Job Recommendation\n**Top Pick:** **${top.title}** at **${top.company}** (**${top.matchScore}% Match — ${top.fitTier}**)\n- **Why it suits you best:** ${top.matchReason}\n- **Matched Skills:** ${top.matchedSkills.join(', ') || 'Role & domain alignment'}\n${runnerUp ? `\n**Runner-up:** **${runnerUp.title}** at **${runnerUp.company}** (${runnerUp.matchScore}% Match)\n` : ''}${researchNote}\n\nI found **${jobs.length} ranked jobs** for **${cv?.fullName || 'your profile'}**. Download everything in **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)** below, or click **"I Want to Apply"** on any job!`;
   }
 
   return 'Done! Check the cards below for your updated CV and job matches.';
