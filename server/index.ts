@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -29,10 +30,21 @@ import { searchAndMatchJobs } from './jobSearch.js';
 import { buildExcelBuffer, buildJsonString, buildWordBuffer } from './exporters.js';
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD =
+  process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+});
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
+
   app.use(cors());
   app.use(express.json({ limit: '4mb' }));
 
@@ -143,6 +155,7 @@ async function startServer() {
       let bestJobId: string | null = session.bestJobId;
       let searchMeta = session.latestSearchMeta;
       let applyKit = session.latestApplyKit;
+      let aiError: string | undefined;
 
       if (intent === 'cv_and_jobs' || intent === 'cv_only') {
         const cvResult = await generateCVFromInput({
@@ -153,6 +166,7 @@ async function startServer() {
           aiMode,
         });
         cv = cvResult.cv;
+        if (cvResult.aiError) aiError = cvResult.aiError;
       }
 
       if (intent === 'cv_and_jobs' || intent === 'jobs_only') {
@@ -165,6 +179,7 @@ async function startServer() {
             aiMode,
           });
           cv = cvResult.cv;
+          if (cvResult.aiError) aiError = cvResult.aiError;
         }
         const searchResult = await searchAndMatchJobs({
           cv,
@@ -173,6 +188,7 @@ async function startServer() {
           aiMode,
           queryHint: cv.headline,
           locationHint: cv.location,
+          skipExternalAI: Boolean(aiError),
         });
         jobs = searchResult.jobs;
         bestJobId = searchResult.bestJobId;
@@ -189,6 +205,7 @@ async function startServer() {
             aiMode,
           });
           cv = cvResult.cv;
+          if (cvResult.aiError) aiError = cvResult.aiError;
         }
 
         const lowerMsg = message.toLowerCase();
@@ -209,6 +226,7 @@ async function startServer() {
             aiMode,
             queryHint: message,
             locationHint: cv.location,
+            skipExternalAI: Boolean(aiError),
           });
           jobs = searchResult.jobs;
           bestJobId = searchResult.bestJobId;
@@ -239,6 +257,7 @@ async function startServer() {
             : undefined,
         provider,
         aiMode,
+        aiError,
       });
 
       const assistantMsg: ChatMessage = {
@@ -435,6 +454,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
+        hmr: { server: httpServer },
       },
       appType: 'spa',
     });
@@ -452,8 +472,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LinkDen Career Studio running on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`LinkDen Career Studio running on http://localhost:${PORT}`);
   });
 }
 

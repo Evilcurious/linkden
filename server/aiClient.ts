@@ -83,7 +83,7 @@ export async function fetchModelsForProvider(profile: {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), 8000);
   const extraHeaders = parseCustomHeaders(customHeaders);
 
   try {
@@ -141,7 +141,6 @@ export async function fetchModelsForProvider(profile: {
       };
     }
 
-    // OpenAI / OpenRouter / DeepSeek / Groq / Ollama / Custom OpenAI-Compatible (Cline-style)
     const effectiveBase = (baseUrl || getDefaultBaseUrl(providerType)).replace(/\/$/, '');
     if (!effectiveBase) {
       return {
@@ -204,16 +203,19 @@ async function callLLM(
   provider: AIProviderProfile,
   systemPrompt: string,
   userPrompt: string,
-): Promise<string | null> {
+): Promise<{ text: string | null; error?: string }> {
   if (provider.providerType === 'smart-builtin') {
-    return null;
+    return { text: null };
   }
   if (!provider.apiKey.trim() && provider.providerType !== 'ollama') {
-    return null;
+    return {
+      text: null,
+      error: `${provider.name}: API key is empty (used Built-in Smart Engine instead).`,
+    };
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), 11000);
   const extraHeaders = parseCustomHeaders(provider.customHeaders);
 
   try {
@@ -228,18 +230,22 @@ async function callLLM(
         },
         body: JSON.stringify({
           model: provider.model || 'claude-3-5-sonnet-latest',
-          max_tokens: 2400,
+          max_tokens: 2200,
           temperature: provider.temperature ?? 0.4,
           system: systemPrompt,
           messages: [{ role: 'user', content: userPrompt }],
         }),
         signal: controller.signal,
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        return { text: null, error: `${provider.name}: HTTP ${res.status}` };
+      }
       const data = (await res.json()) as {
         content?: Array<{ type?: string; text?: string }>;
       };
-      return data.content?.find((c) => c.type === 'text')?.text?.trim() || null;
+      return {
+        text: data.content?.find((c) => c.type === 'text')?.text?.trim() || null,
+      };
     }
 
     if (provider.providerType === 'gemini') {
@@ -259,16 +265,21 @@ async function callLLM(
         }),
         signal: controller.signal,
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        return { text: null, error: `${provider.name}: HTTP ${res.status}` };
+      }
       const data = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
-      return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+      return {
+        text: data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null,
+      };
     }
 
-    // OpenAI / OpenRouter / DeepSeek / Groq / Ollama / Custom OpenAI-Compatible
     const base = (provider.baseUrl || getDefaultBaseUrl(provider.providerType)).replace(/\/$/, '');
-    if (!base) return null;
+    if (!base) {
+      return { text: null, error: `${provider.name}: missing Base URL` };
+    }
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -291,13 +302,23 @@ async function callLLM(
       }),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return { text: null, error: `${provider.name}: HTTP ${res.status}` };
+    }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
-    return data.choices?.[0]?.message?.content?.trim() || null;
-  } catch {
-    return null;
+    return {
+      text: data.choices?.[0]?.message?.content?.trim() || null,
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.name === 'AbortError'
+          ? 'request timed out'
+          : err.message
+        : 'connection failed';
+    return { text: null, error: `${provider.name}: ${msg}` };
   } finally {
     clearTimeout(timer);
   }
@@ -496,7 +517,7 @@ export async function generateCVFromInput(params: {
   existingCV?: GeneratedCV | null;
   provider: AIProviderProfile;
   aiMode: AIMode;
-}): Promise<{ cv: GeneratedCV; usedExternalAI: boolean }> {
+}): Promise<{ cv: GeneratedCV; usedExternalAI: boolean; aiError?: string }> {
   const { userText, preset, existingCV, provider, aiMode } = params;
 
   const presetContext = preset
@@ -542,25 +563,31 @@ Return ONLY valid JSON with no markdown commentary.`;
     existingCV ? `Existing CV JSON (update/refine if needed):\n${JSON.stringify(existingCV)}` : ''
   }`;
 
-  const raw = await callLLM(provider, systemPrompt, userPrompt);
-  const parsed = tryParseJson<GeneratedCV>(raw);
+  const llmRes = await callLLM(provider, systemPrompt, userPrompt);
+  const parsed = tryParseJson<GeneratedCV>(llmRes.text);
   if (parsed && parsed.fullName && Array.isArray(parsed.skills)) {
     return { cv: parsed, usedExternalAI: true };
   }
 
-  return { cv: smartFallbackCV(userText, preset), usedExternalAI: false };
+  return {
+    cv: smartFallbackCV(userText, preset),
+    usedExternalAI: false,
+    aiError: llmRes.error,
+  };
 }
 
 export async function researchJobsWithAI(params: {
   cv: GeneratedCV;
   provider: AIProviderProfile;
   queryHint?: string;
+  skipExternalAI?: boolean;
 }): Promise<{ researchedJobs: MatchedJob[]; researchBrief: AIResearchBrief }> {
-  const { cv, provider, queryHint } = params;
+  const { cv, provider, queryHint, skipExternalAI } = params;
   const topSkills = cv.skills.slice(0, 6);
   const role = queryHint || cv.headline || 'Software Engineer';
 
-  const systemPrompt = `You are an AI Job Market Researcher. Based on the candidate's CV, research and propose 3 realistic, high-fit target job roles & companies along with Boolean job search queries and market salary guidance.
+  if (!skipExternalAI && provider.providerType !== 'smart-builtin') {
+    const systemPrompt = `You are an AI Job Market Researcher. Based on the candidate's CV, research and propose 3 realistic, high-fit target job roles & companies along with Boolean job search queries and market salary guidance.
 Return ONLY valid JSON matching:
 {
   "researchBrief": {
@@ -583,54 +610,66 @@ Return ONLY valid JSON matching:
   ]
 }`;
 
-  const userPrompt = `Candidate CV:\nHeadline: ${cv.headline}\nLocation: ${cv.location}\nSkills: ${cv.skills.join(', ')}\nSummary: ${cv.summary}\nQuery Hint: ${role}`;
+    const userPrompt = `Candidate CV:\nHeadline: ${cv.headline}\nLocation: ${cv.location}\nSkills: ${cv.skills.join(', ')}\nSummary: ${cv.summary}\nQuery Hint: ${role}`;
 
-  const raw = await callLLM(provider, systemPrompt, userPrompt);
-  const parsed = tryParseJson<{
-    researchBrief?: AIResearchBrief;
-    jobs?: Array<Partial<MatchedJob>>;
-  }>(raw);
+    const llmRes = await callLLM(provider, systemPrompt, userPrompt);
+    const parsed = tryParseJson<{
+      researchBrief?: AIResearchBrief;
+      jobs?: Array<Partial<MatchedJob>>;
+    }>(llmRes.text);
 
-  if (parsed?.jobs && parsed.jobs.length > 0 && parsed.researchBrief) {
-    const mapped: MatchedJob[] = parsed.jobs.slice(0, 4).map((j, idx) => {
-      const reqSkills = Array.isArray(j.requiredSkills) && j.requiredSkills.length > 0 ? j.requiredSkills : topSkills;
-      const matched = reqSkills.filter((s) =>
-        cv.skills.some((cs) => cs.toLowerCase() === s.toLowerCase()),
-      );
-      const missing = reqSkills.filter((s) => !matched.includes(s));
-      const score = Math.min(97, Math.max(76, Math.round((matched.length / Math.max(1, reqSkills.length)) * 30 + 68)));
+    if (parsed?.jobs && parsed.jobs.length > 0 && parsed.researchBrief) {
+      const mapped: MatchedJob[] = parsed.jobs.slice(0, 4).map((j, idx) => {
+        const reqSkills =
+          Array.isArray(j.requiredSkills) && j.requiredSkills.length > 0
+            ? j.requiredSkills
+            : topSkills;
+        const matched = reqSkills.filter((s) =>
+          cv.skills.some((cs) => cs.toLowerCase() === s.toLowerCase()),
+        );
+        const missing = reqSkills.filter((s) => !matched.includes(s));
+        const score = Math.min(
+          97,
+          Math.max(
+            76,
+            Math.round((matched.length / Math.max(1, reqSkills.length)) * 30 + 68),
+          ),
+        );
+
+        return {
+          id: `ai-res-${Date.now()}-${idx}`,
+          title: String(j.title || role),
+          company: String(j.company || 'Target Tech Company'),
+          location: String(j.location || cv.location || 'Remote'),
+          workType: String(j.workType || 'Remote'),
+          salary: String(j.salary || 'Market Competitive'),
+          platform: `AI Research (${provider.name})`,
+          sourceMode: 'ai-research',
+          applyUrl: String(
+            j.applyUrl ||
+              `https://www.google.com/search?q=${encodeURIComponent(`${j.title || role} ${j.company || ''} careers`)}`,
+          ),
+          postedAt: 'AI Researched',
+          description: String(
+            j.description ||
+              `Targeted ${role} opportunity aligned with ${topSkills.slice(0, 3).join(', ')}.`,
+          ),
+          requiredSkills: reqSkills,
+          matchScore: score,
+          fitTier: score >= 85 ? 'Top Pick' : 'Strong Fit',
+          matchedSkills: matched.length > 0 ? matched : topSkills.slice(0, 4),
+          missingSkills: missing.slice(0, 2),
+          matchReason: `AI Research match for ${cv.headline}: aligns closely with ${matched.slice(0, 4).join(', ') || topSkills.slice(0, 3).join(', ')}.`,
+        };
+      });
 
       return {
-        id: `ai-res-${Date.now()}-${idx}`,
-        title: String(j.title || role),
-        company: String(j.company || 'Target Tech Company'),
-        location: String(j.location || cv.location || 'Remote'),
-        workType: String(j.workType || 'Remote'),
-        salary: String(j.salary || 'Market Competitive'),
-        platform: `AI Research (${provider.name})`,
-        sourceMode: 'ai-research',
-        applyUrl: String(
-          j.applyUrl ||
-            `https://www.google.com/search?q=${encodeURIComponent(`${j.title || role} ${j.company || ''} careers`)}`,
-        ),
-        postedAt: 'AI Researched',
-        description: String(j.description || `Targeted ${role} opportunity aligned with ${topSkills.slice(0, 3).join(', ')}.`),
-        requiredSkills: reqSkills,
-        matchScore: score,
-        fitTier: score >= 85 ? 'Top Pick' : 'Strong Fit',
-        matchedSkills: matched.length > 0 ? matched : topSkills.slice(0, 4),
-        missingSkills: missing.slice(0, 2),
-        matchReason: `AI Research match for ${cv.headline}: aligns closely with ${matched.slice(0, 4).join(', ') || topSkills.slice(0, 3).join(', ')}.`,
+        researchedJobs: mapped,
+        researchBrief: parsed.researchBrief,
       };
-    });
-
-    return {
-      researchedJobs: mapped,
-      researchBrief: parsed.researchBrief,
-    };
+    }
   }
 
-  // Rich Built-in AI Job Research fallback (tailored dynamically to the candidate's CV!)
   const primarySkill = topSkills[0] || 'Core Domain';
   const secondarySkill = topSkills[1] || 'Cloud & Systems';
   const tertiarySkill = topSkills[2] || 'APIs';
@@ -718,12 +757,12 @@ Return ONLY valid JSON matching:
 
   const userPrompt = `Candidate CV:\n${JSON.stringify(cv)}\n\nTarget Job:\n${JSON.stringify(job)}\n\nSalary/Work Info: ${preset?.salaryExpectation || 'Competitive'}, ${preset?.yearsOfExperience || '4+'} years experience.`;
 
-  const raw = await callLLM(provider, systemPrompt, userPrompt);
+  const llmRes = await callLLM(provider, systemPrompt, userPrompt);
   const parsed = tryParseJson<{
     fields?: ApplyKit['fields'];
     tailoredBullets?: string[];
     tips?: string[];
-  }>(raw);
+  }>(llmRes.text);
 
   if (parsed?.fields && parsed.fields.length >= 4) {
     return {
@@ -831,8 +870,13 @@ export async function generateChatNarrative(params: {
   researchBrief?: AIResearchBrief;
   provider: AIProviderProfile;
   aiMode: AIMode;
+  aiError?: string;
 }): Promise<string> {
-  const { intent, userText, cv, jobs, applyKit, researchBrief, provider, aiMode } = params;
+  const { intent, userText, cv, jobs, applyKit, researchBrief, provider, aiMode, aiError } = params;
+
+  const fallbackNote = aiError
+    ? `\n\n> **Provider Notice (${aiError}):** Automatically used Built-in Smart Engine so your workflow completed without delay.`
+    : '';
 
   if (intent === 'general') {
     const modePrompt =
@@ -842,21 +886,26 @@ export async function generateChatNarrative(params: {
           ? 'You are in Strict ATS Coach Mode—focus on resume keywords, measurable bullets, and recruiter screening.'
           : 'You are LinkDen Career Studio AI, a helpful career coach, CV architect, and job search assistant.';
 
-    const aiReply = await callLLM(
+    const llmRes = await callLLM(
       provider,
       `${modePrompt} Be concise, practical, and action-oriented.`,
       `${userText}\n\nCurrent CV context: ${cv ? `${cv.fullName} - ${cv.headline}` : 'None yet'}.`,
     );
-    if (aiReply) return aiReply;
-    return `I'm ready to help! (Active AI: **${provider.name}** · Mode: **${aiMode}**)\n- Click the **"Jobs"** auto-prompt chip below the chat to insert the full CV + Job Search prompt, add your details (or click **Insert Preset Details**), and hit Send.\n- Toggle **AI Job Research** mode anytime so the AI also researches targeted roles, companies, and boolean queries alongside your Job Platform APIs.\n- Click **"I Want to Apply"** on any job card to get copy-paste answers for the application page.`;
+    if (llmRes.text) return llmRes.text;
+
+    const errNotice = llmRes.error
+      ? `\n\n> **Provider Notice (${llmRes.error}):** Check your API key / Base URL / Model in Settings or switch to Built-in Smart Engine.`
+      : '';
+
+    return `I'm ready to help! (Active AI: **${provider.name}** · Mode: **${aiMode}**)\n- Click the **"Jobs"** auto-prompt chip below the chat to insert the full CV + Job Search prompt, add your details (or click **Insert Preset**), and hit Send.\n- Toggle **AI Research Jobs** anytime so the AI also researches targeted roles, companies, and boolean queries alongside your Job Platform APIs.\n- Click **"I Want to Apply"** on any job card to get copy-paste answers for the application page.${errNotice}`;
   }
 
   if (intent === 'apply' && applyKit) {
-    return `I've prepared your **Copy-Paste Application Kit** for **${applyKit.jobTitle}** at **${applyKit.company}**.\n\nUse the **Copy** buttons below for each field on the application page (Contact info, Tailored Summary, Cover Letter, Experience Bullets, and Screening Q&A), or click **Copy All Fields**.`;
+    return `I've prepared your **Copy-Paste Application Kit** for **${applyKit.jobTitle}** at **${applyKit.company}**.\n\nUse the **Copy** buttons below for each field on the application page (Contact info, Tailored Summary, Cover Letter, Experience Bullets, and Screening Q&A), or click **Copy All Fields**.${fallbackNote}`;
   }
 
   if (intent === 'cv_only' && cv) {
-    return `I've built an ATS-optimized CV for **${cv.fullName}** (**${cv.headline}**) using **${provider.name}** (${aiMode} mode), highlighting **${cv.skills.slice(0, 6).join(', ')}**.\n\nDownload it anytime as **Word (.docx)**, **Excel (.xlsx)**, or **JSON (.json)**, or ask me to research & find best-suited jobs for this CV!`;
+    return `I've built an ATS-optimized CV for **${cv.fullName}** (**${cv.headline}**) using **${provider.name}** (${aiMode} mode), highlighting **${cv.skills.slice(0, 6).join(', ')}**.\n\nDownload it anytime as **Word (.docx)**, **Excel (.xlsx)**, or **JSON (.json)**, or ask me to research & find best-suited jobs for this CV!${fallbackNote}`;
   }
 
   if ((intent === 'cv_and_jobs' || intent === 'jobs_only') && jobs && jobs.length > 0) {
@@ -866,8 +915,8 @@ export async function generateChatNarrative(params: {
       ? `\n### AI Job Research Insights\n- **Market Salary Benchmark:** ${researchBrief.marketSalaryRange}\n- **Recommended Companies to Target:** ${researchBrief.targetCompanies.join(', ')}\n- **Strategy Tip:** ${researchBrief.strategyTip}`
       : '';
 
-    return `### Best Suited Job Recommendation\n**Top Pick:** **${top.title}** at **${top.company}** (**${top.matchScore}% Match — ${top.fitTier}**)\n- **Why it suits you best:** ${top.matchReason}\n- **Matched Skills:** ${top.matchedSkills.join(', ') || 'Role & domain alignment'}\n${runnerUp ? `\n**Runner-up:** **${runnerUp.title}** at **${runnerUp.company}** (${runnerUp.matchScore}% Match)\n` : ''}${researchNote}\n\nI found **${jobs.length} ranked jobs** for **${cv?.fullName || 'your profile'}**. Download everything in **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)** below, or click **"I Want to Apply"** on any job!`;
+    return `### Best Suited Job Recommendation\n**Top Pick:** **${top.title}** at **${top.company}** (**${top.matchScore}% Match — ${top.fitTier}**)\n- **Why it suits you best:** ${top.matchReason}\n- **Matched Skills:** ${top.matchedSkills.join(', ') || 'Role & domain alignment'}\n${runnerUp ? `\n**Runner-up:** **${runnerUp.title}** at **${runnerUp.company}** (${runnerUp.matchScore}% Match)\n` : ''}${researchNote}\n\nI found **${jobs.length} ranked jobs** for **${cv?.fullName || 'your profile'}**. Download everything in **Excel (.xlsx)**, **JSON (.json)**, or **Word (.docx)** below, or click **"I Want to Apply"** on any job!${fallbackNote}`;
   }
 
-  return 'Done! Check the cards below for your updated CV and job matches.';
+  return `Done! Check the cards below for your updated CV and job matches.${fallbackNote}`;
 }

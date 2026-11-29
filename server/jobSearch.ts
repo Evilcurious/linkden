@@ -222,7 +222,7 @@ const SMART_JOB_INDEX: RawJob[] = [
   },
 ];
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 5500): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 4500): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -531,8 +531,9 @@ export async function searchAndMatchJobs(params: {
   aiMode: AIMode;
   queryHint?: string;
   locationHint?: string;
+  skipExternalAI?: boolean;
 }): Promise<{ jobs: MatchedJob[]; bestJobId: string | null; meta: SearchMeta }> {
-  const { cv, platforms, provider, aiMode, queryHint, locationHint } = params;
+  const { cv, platforms, provider, aiMode, queryHint, locationHint, skipExternalAI } = params;
   const query = (queryHint || cv.headline || cv.skills.slice(0, 3).join(' ') || 'Software Engineer').trim();
   const location = (locationHint || cv.location || '').trim();
 
@@ -547,7 +548,7 @@ export async function searchAndMatchJobs(params: {
     researchBrief?: AIResearchBrief;
   }> =
     aiMode === 'ai-research'
-      ? researchJobsWithAI({ cv, provider, queryHint: query })
+      ? researchJobsWithAI({ cv, provider, queryHint: query, skipExternalAI })
       : Promise.resolve({ researchedJobs: [], researchBrief: undefined });
 
   const [results, aiResearch] = await Promise.all([platformPromise, aiResearchPromise]);

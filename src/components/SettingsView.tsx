@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Briefcase,
@@ -29,7 +29,7 @@ import {
 
 interface SettingsViewProps {
   settings: AppSettings;
-  onSaveSettings: (next: AppSettings) => Promise<void>;
+  onSaveSettings: (next: AppSettings, opts?: { silent?: boolean }) => Promise<void>;
   onUsePresetInChat: (preset: CandidatePreset) => void;
 }
 
@@ -138,6 +138,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setSaving(false);
     }
   };
+
+  const isFirstRender = useRef(true);
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      onSaveSettings(draft, { silent: true }).catch(() => {});
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [draft]);
 
   // --- AI Provider Helpers ---
   const editingAi =

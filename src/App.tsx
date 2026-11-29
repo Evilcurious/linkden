@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   Sparkles,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import {
   AIMode,
@@ -40,6 +41,7 @@ interface SessionResponse {
 export function App() {
   const [nav, setNav] = useState<NavTab>('chat');
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [aiMode, setAiMode] = useState<AIMode>('ai-research');
   const [session, setSession] = useState<SessionResponse>({
     messages: [],
@@ -59,35 +61,53 @@ export function App() {
     setTimeout(() => setToast(null), 2600);
   };
 
+  const loadWorkspace = async () => {
+    setLoadError(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const [sRes, sessRes] = await Promise.all([
+        fetch('/api/settings', { signal: controller.signal }),
+        fetch('/api/session', { signal: controller.signal }),
+      ]);
+      if (!sRes.ok) throw new Error(`Settings API returned HTTP ${sRes.status}`);
+      if (!sessRes.ok) throw new Error(`Session API returned HTTP ${sessRes.status}`);
+      const [sData, sessData] = await Promise.all([sRes.json(), sessRes.json()]);
+      setSettings(sData);
+      if (sData.defaultAiMode) setAiMode(sData.defaultAiMode);
+      setSession(sessData);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Could not reach LinkDen backend server.',
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   useEffect(() => {
-    Promise.all([
-      fetch('/api/settings').then((r) => r.json()),
-      fetch('/api/session').then((r) => r.json()),
-    ])
-      .then(([sData, sessData]) => {
-        setSettings(sData);
-        if (sData.defaultAiMode) setAiMode(sData.defaultAiMode);
-        setSession(sessData);
-      })
-      .catch(() => {
-        showToast('Failed to load workspace configuration.');
-      });
+    loadWorkspace();
   }, []);
 
-  const handleSaveSettings = async (next: AppSettings) => {
+  const handleSaveSettings = async (
+    next: AppSettings,
+    opts?: { silent?: boolean },
+  ) => {
     const res = await fetch('/api/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(next),
     });
     if (!res.ok) {
-      showToast('Failed to save settings.');
+      if (!opts?.silent) showToast('Failed to save settings.');
       return;
     }
     const saved = (await res.json()) as AppSettings;
     setSettings(saved);
     if (saved.defaultAiMode) setAiMode(saved.defaultAiMode);
-    showToast('Settings saved.');
+    if (!opts?.silent) showToast('Settings saved.');
   };
 
   const handleSelectActivePreset = async (presetId: string) => {
@@ -132,7 +152,7 @@ export function App() {
 
   const handleSendMessage = async (overrideText?: string) => {
     const text = (overrideText ?? chatInput).trim();
-    if (!text || !settings) return;
+    if (!text || !settings || isSending) return;
 
     const optimisticUser: ChatMessage = {
       id: `temp-${Date.now()}`,
@@ -148,6 +168,9 @@ export function App() {
     if (!overrideText) setChatInput('');
     setIsSending(true);
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35000);
+
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
@@ -158,13 +181,44 @@ export function App() {
           aiMode,
           aiProviderId: settings.activeAiProviderId,
         }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Chat request failed');
+
+      const raw = await res.text();
+      let data: { session?: SessionResponse; error?: string } = {};
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new Error(`Unexpected server response (HTTP ${res.status})`);
+      }
+
+      if (!res.ok || !data.session) {
+        throw new Error(data.error || `Chat request failed (HTTP ${res.status})`);
+      }
       setSession(data.session);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to get AI response');
+      const errMsg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'Request timed out after 35s. Your AI provider or job API may be unreachable—try switching to Built-in Smart Engine or checking your Base URL.'
+            : err.message
+          : 'Failed to get AI response';
+
+      showToast(errMsg);
+      setSession((prev) => ({
+        ...prev,
+        messages: [
+          ...prev.messages,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            content: `**Request Error:** ${errMsg}`,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      }));
     } finally {
+      clearTimeout(timer);
       setIsSending(false);
     }
   };
@@ -172,6 +226,9 @@ export function App() {
   const handleApplyJob = async (job: MatchedJob) => {
     if (!settings) return;
     setApplyingJobId(job.id);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+
     try {
       const res = await fetch('/api/apply-kit', {
         method: 'POST',
@@ -182,6 +239,7 @@ export function App() {
           activeCandidatePresetId: settings.activeCandidatePresetId,
           aiProviderId: settings.activeAiProviderId,
         }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to prepare apply kit');
@@ -190,6 +248,7 @@ export function App() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Apply preparation failed');
     } finally {
+      clearTimeout(timer);
       setApplyingJobId(null);
     }
   };
@@ -230,11 +289,29 @@ export function App() {
 
   if (!settings) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-50 text-slate-600">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-          Loading LinkDen Career Studio...
-        </div>
+      <div className="flex h-screen items-center justify-center bg-slate-50 p-6 text-slate-600">
+        {loadError ? (
+          <div className="max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm">
+            <h2 className="text-base font-bold text-slate-900">Connection Error</h2>
+            <p className="mt-1.5 text-xs text-rose-600">{loadError}</p>
+            <p className="mt-2 text-xs text-slate-500">
+              Make sure the server is running (<code>npm run dev</code>) and refresh.
+            </p>
+            <button
+              type="button"
+              onClick={loadWorkspace}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Connection
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            Loading LinkDen Career Studio...
+          </div>
+        )}
       </div>
     );
   }
